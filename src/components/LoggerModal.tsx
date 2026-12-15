@@ -50,9 +50,13 @@ export const LoggerModal: React.FC<LoggerModalProps> = ({ isOpen, onClose }) => 
    */
   const [pestaña, setPestaña] = useState<'llamadas' | 'errores'>('llamadas');
   const [numLlamadas, setNumLlamadas] = useState(0);
+  const [confirmClear, setConfirmClear] = useState(false);
 
   useEffect(() => {
-    if (isOpen) setNumLlamadas(getLlamadas().length);
+    if (isOpen) {
+      setNumLlamadas(getLlamadas().length);
+      setConfirmClear(false);
+    }
   }, [isOpen]);
 
   useEffect(() => {
@@ -114,9 +118,8 @@ export const LoggerModal: React.FC<LoggerModalProps> = ({ isOpen, onClose }) => 
   };
 
   const handleClear = () => {
-    if (window.confirm('¿Estás seguro de que deseas vaciar todo el registro de errores y eventos de depuración?')) {
-      clearLogs();
-    }
+    clearLogs();
+    setConfirmClear(false);
   };
 
   if (!isOpen) return null;
@@ -275,14 +278,31 @@ export const LoggerModal: React.FC<LoggerModalProps> = ({ isOpen, onClose }) => 
             </button>
 
             {logs.length > 0 && (
-              <button
-                onClick={handleClear}
-                className="p-1.5 rounded-lg text-xs border border-red-500/30 text-red-600 dark:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
-                title="Vaciar historial de logs"
-                aria-label="Limpiar registro"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
+              confirmClear ? (
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={handleClear}
+                    className="px-2 py-1 rounded-lg text-[11px] font-cinzel font-bold bg-red-600 text-white hover:bg-red-700 cursor-pointer"
+                  >
+                    Vaciar todo
+                  </button>
+                  <button
+                    onClick={() => setConfirmClear(false)}
+                    className="px-2 py-1 rounded-lg text-[11px] font-cinzel border border-[var(--user-border)] text-[var(--text-secondary)] cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              ) : (
+                <button
+                  onClick={() => setConfirmClear(true)}
+                  className="p-1.5 rounded-lg text-xs border border-red-500/30 text-red-600 dark:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
+                  title="Vaciar historial de logs"
+                  aria-label="Limpiar registro"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )
             )}
           </div>
         </div>

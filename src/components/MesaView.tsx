@@ -147,7 +147,11 @@ export const MesaView: React.FC<{
    *
    * Vacío significa «el de tareas de fondo», que es lo que hacía siempre.
    */
-  const [modelo, setModelo] = useState<string>(() => leerModeloDeMesa());
+  const [modelo, setModelo] = useState<string>(() => {
+    const guardado = leerModeloDeMesa();
+    if (!guardado) return '';
+    return modelosParaElDirector().some(m => m.id === guardado) ? guardado : '';
+  });
   /*
    * Buscar en internet, apagado por defecto y por pregunta.
    *
@@ -993,15 +997,14 @@ export const MesaView: React.FC<{
                 setModelo(e.target.value);
                 guardarModeloDeMesa(e.target.value);
               }}
-              className="min-w-0 max-w-full flex-1 sm:flex-none sm:max-w-[260px] rounded-lg border border-[var(--user-border)] bg-[var(--surface)] px-2 min-h-[32px] text-[10px] font-cinzel text-[var(--text-secondary)] outline-none focus:border-[var(--accent)] cursor-pointer"
-              title="Con qué modelo contesta el Director. El número es cuántas peticiones al día da en la capa gratuita: los de narrar van racionados a 20, y gastarlos preguntando dudas es quedarte sin jugar. Aquí no se narra, así que lo que importa es que razone, no que escriba bonito."
+              className="min-w-0 max-w-full flex-1 sm:flex-none sm:max-w-[300px] rounded-lg border border-[var(--user-border)] bg-[var(--surface)] px-2.5 min-h-[32px] text-[10px] font-cinzel text-[var(--text-secondary)] outline-none focus:border-[var(--accent)] cursor-pointer"
+              title="Con qué modelo Gemma 4 contesta el Director (API de Google AI Studio o Gemma 4 local detectado en tu PC)."
               aria-label="Modelo del Director"
             >
-              <option value="">Modelo de fondo (por defecto)</option>
+              <option value="">Gemma 4 de fondo (por defecto)</option>
               {modelosParaElDirector().map(m => (
                 <option key={m.id} value={m.id}>
-                  {m.nombre} · {m.rpd >= 1000 ? `${Math.round(m.rpd / 1000)}k` : m.rpd}/día
-                  {m.abierto ? ' (abierto)' : ''}
+                  {m.nombre} · {m.local ? 'Local (PC)' : `${m.rpd >= 1000 ? `${Math.round(m.rpd / 1000)}k` : m.rpd}/día`}
                 </option>
               ))}
             </select>

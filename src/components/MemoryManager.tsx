@@ -27,7 +27,12 @@ import { LocationDossierModal } from './LocationDossierModal';
 import { DailyAgendaDiary } from './DailyAgendaDiary';
 import { StatusView } from './StatusView';
 import { DocumentosVivosPanel } from './DocumentosVivosPanel';
-import { aplicarImportacionDeClaude, deshacerDocumento, reescribirDocumentos, sincronizarFichasConDocumentos } from '../utils/documentosVivos';
+import {
+  deshacerDocumento,
+  migrarADocumentosVivos,
+  reescribirDocumentos,
+  sincronizarFichasConDocumentos
+} from '../utils/documentosVivos';
 
 import {
   BookOpen,
@@ -181,6 +186,8 @@ export const MemoryManager: React.FC<{
   /** Pone al día los documentos vivos con el capítulo actual. */
   onVolcarAhora?: () => void;
   onSembrarCuaderno?: () => void;
+  /** Oculta la barra superior redundante cuando SimpleMemoryView ya gestiona las pestañas. */
+  hideTopNav?: boolean;
 }> = ({
   project,
   files,
@@ -196,7 +203,8 @@ export const MemoryManager: React.FC<{
   secciones,
   topBanner,
   onVolcarAhora,
-  onSembrarCuaderno
+  onSembrarCuaderno,
+  hideTopNav = false
 }) => {
   /**
    * Qué secciones se muestran. Sirve para partir esta vista en dos: las fichas
@@ -1017,7 +1025,7 @@ export const MemoryManager: React.FC<{
       )}
 
       {/* Banner de Memoria Viva Autónoma: solo en el modo antiguo, sin documentos vivos */}
-      {!memory.documentos_vivos && (
+      {!hideTopNav && !memory.documentos_vivos && (
       <div className="mb-4 bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/60 p-3 sm:p-3.5 rounded-xl shadow-xs flex items-center justify-between gap-3 text-xs">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 shrink-0">
@@ -1039,6 +1047,7 @@ export const MemoryManager: React.FC<{
       )}
 
       {/* Top Nav & AI Action Button */}
+      {!hideTopNav && (
       <div className="flex flex-row flex-wrap justify-between items-start mb-4 md:mb-6 border-b border-[var(--glass-border)] pb-3 md:pb-4 gap-2 md:gap-4 w-full">
         <div className="flex gap-1.5 sm:gap-2 flex-wrap flex-1 min-w-0">
           {[
@@ -1189,28 +1198,24 @@ export const MemoryManager: React.FC<{
           </button>
         </div>
       </div>
+      )}
 
-      {/* 📚 Documentos vivos: la Ficha viva, la Bitácora y el Cuaderno del GM */}
-      {(activeTab === 'ficha_viva' || activeTab === 'cuaderno' || activeTab === 'bitacora') && memory.documentos_vivos && (
+      {/* 📚 Documentos vivos: la Ficha viva + Bitácora, y los 4 documentos del Cuaderno del GM */}
+      {(activeTab === 'ficha_viva' || activeTab === 'cuaderno' || activeTab === 'bitacora') && (
         <DocumentosVivosPanel
-          docs={memory.documentos_vivos}
+          docs={memory.documentos_vivos || migrarADocumentosVivos(memory)}
           cual={activeTab === 'ficha_viva' ? 'ficha' : activeTab === 'cuaderno' ? 'cuaderno' : 'bitacora'}
+          pjName={cleanPc.name}
           onVolcarAhora={onVolcarAhora}
           onSembrarCuaderno={onSembrarCuaderno}
-          onImportarDesdeClaude={async pegado => {
-            const { resumen } = aplicarImportacionDeClaude(memory, pegado);
-            await onUpdateMemory(mem => (mem ? aplicarImportacionDeClaude(mem, pegado).memoria : mem));
-            return resumen;
-          }}
           onGuardar={(cual, texto) =>
-            onUpdateMemory(mem =>
-              mem?.documentos_vivos
-                ? sincronizarFichasConDocumentos({
-                    ...mem,
-                    documentos_vivos: reescribirDocumentos(mem.documentos_vivos, { [cual]: texto }, 'Edición a mano')
-                  })
-                : mem
-            )
+            onUpdateMemory(mem => {
+              const baseDocs = mem?.documentos_vivos || migrarADocumentosVivos(mem);
+              return sincronizarFichasConDocumentos({
+                ...mem,
+                documentos_vivos: reescribirDocumentos(baseDocs, { [cual]: texto }, 'Edición a mano')
+              });
+            })
           }
           onDeshacer={cual =>
             onUpdateMemory(mem => {

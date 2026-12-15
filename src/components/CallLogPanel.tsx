@@ -57,6 +57,7 @@ export const CallLogPanel: React.FC = () => {
   const [llamadas, setLlamadas] = useState<LlamadaRegistrada[]>(() => getLlamadas());
   const [filtro, setFiltro] = useState<'todas' | 'turnos' | 'fondo' | 'problemas'>('todas');
   const [copiado, setCopiado] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
 
   useEffect(() => {
     const unsub = suscribirseALlamadas(l => setLlamadas([...l].reverse()));
@@ -213,15 +214,33 @@ export const CallLogPanel: React.FC = () => {
             {copiado ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
             {copiado ? 'Copiado' : 'Copiar'}
           </button>
-          <button
-            onClick={() => {
-              if (window.confirm('¿Vaciar el registro de llamadas? No afecta a la partida.')) limpiarLlamadas();
-            }}
-            disabled={llamadas.length === 0}
-            className="min-h-[32px] px-2.5 rounded-lg border border-[var(--user-border)] text-[11px] font-cinzel text-[var(--text-secondary)] hover:text-red-600 hover:border-red-500 flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-40"
-          >
-            <Trash2 className="w-3.5 h-3.5" /> Vaciar
-          </button>
+          {confirmClear ? (
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => {
+                  limpiarLlamadas();
+                  setConfirmClear(false);
+                }}
+                className="min-h-[32px] px-2.5 rounded-lg bg-red-600 text-white hover:bg-red-700 text-[11px] font-cinzel font-bold cursor-pointer"
+              >
+                Confirmar
+              </button>
+              <button
+                onClick={() => setConfirmClear(false)}
+                className="min-h-[32px] px-2 rounded-lg border border-[var(--user-border)] text-[11px] font-cinzel text-[var(--text-secondary)] cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          ) : (
+            <button
+              onClick={() => setConfirmClear(true)}
+              disabled={llamadas.length === 0}
+              className="min-h-[32px] px-2.5 rounded-lg border border-[var(--user-border)] text-[11px] font-cinzel text-[var(--text-secondary)] hover:text-red-600 hover:border-red-500 flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-40"
+            >
+              <Trash2 className="w-3.5 h-3.5" /> Vaciar
+            </button>
+          )}
         </div>
       </div>
 

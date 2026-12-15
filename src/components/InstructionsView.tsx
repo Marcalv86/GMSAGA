@@ -1,29 +1,18 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Project, DiseaseConfig, DiseaseRuleSystem } from '../types';
+import { Project } from '../types';
 import {
   DEFAULT_DM_INSTRUCTIONS,
-  DND5E_CLASSIC_EXHAUSTION_RULES,
-  DND2024_EXHAUSTION_RULES,
-  DEFAULT_DISEASE_CUSTOM_RULES,
-  GRIMDARK_SURVIVAL_DISEASE_RULES
+  FAERUN_NOVELA_DM_INSTRUCTIONS
 } from '../utils/defaultDirectives';
 
-
 import {
-  Activity,
   Check,
-  ChevronDown,
-  ChevronUp,
   Clock,
   Dices,
-  Flame,
-  HeartPulse,
   RefreshCw,
   Save,
   Scroll,
   Settings,
-  ShieldAlert,
-  Sliders,
   X
 } from 'lucide-react';
 
@@ -33,31 +22,13 @@ export const InstructionsView: React.FC<{
   onRequestConfirm?: (message: string, onConfirm: () => void) => void;
 }> = ({ project, onUpdate, onRequestConfirm }) => {
   const [instructions, setInstructions] = useState(project.instructions || '');
-  const [diseaseSystem, setDiseaseSystem] = useState<DiseaseRuleSystem>(
-    project.diseaseConfig?.system || 'dnd5e_2024'
-  );
-  const [autoPenalties, setAutoPenalties] = useState<boolean>(
-    project.diseaseConfig?.autoPenalties !== undefined ? project.diseaseConfig.autoPenalties : true
-  );
-  const [exhaustionRules, setExhaustionRules] = useState<string>(
-    project.diseaseConfig?.exhaustionRules || DND2024_EXHAUSTION_RULES
-  );
-  const [customDiseaseRules, setCustomDiseaseRules] = useState<string>(
-    project.diseaseConfig?.customRules || DEFAULT_DISEASE_CUSTOM_RULES
-  );
-
   const [manualDmRolls, setManualDmRolls] = useState<boolean>(project.manualDmRolls || false);
-
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'unsaved'>('saved');
-  const [showDiseaseAdvanced, setShowDiseaseAdvanced] = useState(false);
-
   const [styleSuccessNotice, setStyleSuccessNotice] = useState<string | null>(null);
+  const [inlineConfirm, setInlineConfirm] = useState<{ message: string; onConfirm: () => void } | null>(null);
 
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingRef = useRef<{
-    instructions: string;
-    diseaseConfig: DiseaseConfig;
-  } | null>(null);
+  const pendingRef = useRef<{ instructions: string } | null>(null);
 
   useEffect(() => {
     return () => {
@@ -72,18 +43,12 @@ export const InstructionsView: React.FC<{
       }
     };
   }, [onUpdate]);
+
   useEffect(() => {
     setInstructions(project.instructions || '');
-    setDiseaseSystem(project.diseaseConfig?.system || 'dnd5e_2024');
-    setAutoPenalties(
-      project.diseaseConfig?.autoPenalties !== undefined ? project.diseaseConfig.autoPenalties : true
-    );
-    setExhaustionRules(project.diseaseConfig?.exhaustionRules || DND2024_EXHAUSTION_RULES);
-    setCustomDiseaseRules(project.diseaseConfig?.customRules || DEFAULT_DISEASE_CUSTOM_RULES);
     setManualDmRolls(Boolean(project.manualDmRolls));
     setSaveStatus('saved');
   }, [project.id, project.instructions, project.manualDmRolls]);
-
 
   const handleToggleManualDmRolls = async (nextVal: boolean) => {
     setManualDmRolls(nextVal);
@@ -97,21 +62,10 @@ export const InstructionsView: React.FC<{
     }
   };
 
-  const saveChanges = async (
-    newInst?: string,
-    newDiseaseCfg?: Partial<DiseaseConfig>
-  ) => {
-    const activeDiseaseCfg: DiseaseConfig = {
-      system: newDiseaseCfg?.system ?? diseaseSystem,
-      autoPenalties: newDiseaseCfg?.autoPenalties ?? autoPenalties,
-      exhaustionRules: newDiseaseCfg?.exhaustionRules ?? exhaustionRules,
-      customRules: newDiseaseCfg?.customRules ?? customDiseaseRules
-    };
-
+  const saveChanges = async (newInst?: string) => {
     const payload: Partial<Project> = {
       instructions: newInst !== undefined ? newInst : instructions,
-      diseaseConfig: activeDiseaseCfg,
-      manualDmRolls: manualDmRolls
+      manualDmRolls
     };
 
     setSaveStatus('saving');
@@ -125,99 +79,57 @@ export const InstructionsView: React.FC<{
     }
   };
 
-  const scheduleDebouncedSave = (
-    newInst?: string,
-    newDiseaseCfg?: Partial<DiseaseConfig>
-  ) => {
+  const scheduleDebouncedSave = (newInst?: string) => {
     setSaveStatus('unsaved');
-    const activeDiseaseCfg: DiseaseConfig = {
-      system: newDiseaseCfg?.system ?? diseaseSystem,
-      autoPenalties: newDiseaseCfg?.autoPenalties ?? autoPenalties,
-      exhaustionRules: newDiseaseCfg?.exhaustionRules ?? exhaustionRules,
-      customRules: newDiseaseCfg?.customRules ?? customDiseaseRules
-    };
-
     pendingRef.current = {
-      instructions: newInst !== undefined ? newInst : instructions,
-      diseaseConfig: activeDiseaseCfg,
+      instructions: newInst !== undefined ? newInst : instructions
     };
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
     }
     debounceTimerRef.current = setTimeout(() => {
-      saveChanges(newInst, newDiseaseCfg);
+      saveChanges(newInst);
     }, 1500);
   };
 
-
-  const handleApplyDiseasePreset = async (presetType: 'dnd5e_2024' | 'dnd5e' | 'grimdark' | 'narrative') => {
-    if (presetType === 'dnd5e_2024') {
-      setDiseaseSystem('dnd5e_2024');
-      setExhaustionRules(DND2024_EXHAUSTION_RULES);
-      setCustomDiseaseRules(DEFAULT_DISEASE_CUSTOM_RULES);
-      await saveChanges(undefined, {
-        system: 'dnd5e_2024',
-        exhaustionRules: DND2024_EXHAUSTION_RULES,
-        customRules: DEFAULT_DISEASE_CUSTOM_RULES
-      });
-    } else if (presetType === 'dnd5e') {
-      setDiseaseSystem('dnd5e');
-      setExhaustionRules(DND5E_CLASSIC_EXHAUSTION_RULES);
-      setCustomDiseaseRules(DEFAULT_DISEASE_CUSTOM_RULES);
-      await saveChanges(undefined, {
-        system: 'dnd5e',
-        exhaustionRules: DND5E_CLASSIC_EXHAUSTION_RULES,
-        customRules: DEFAULT_DISEASE_CUSTOM_RULES
-      });
-    } else if (presetType === 'grimdark') {
-      setDiseaseSystem('custom');
-      setExhaustionRules(DND2024_EXHAUSTION_RULES);
-      setCustomDiseaseRules(GRIMDARK_SURVIVAL_DISEASE_RULES);
-      await saveChanges(undefined, {
-        system: 'custom',
-        exhaustionRules: DND2024_EXHAUSTION_RULES,
-        customRules: GRIMDARK_SURVIVAL_DISEASE_RULES
-      });
-    } else if (presetType === 'narrative') {
-      setDiseaseSystem('narrative_only');
-      await saveChanges(undefined, {
-        system: 'narrative_only'
-      });
-    }
-  };
-
   const handleRestoreMasterInstructions = () => {
-    const propio = (instructions?.length || 0);
+    const propio = instructions?.length || 0;
     const hayTrabajoPropio = propio > 400;
 
     const message = hayTrabajoPropio
       ? `⚠️ ESTO BORRA LO QUE HAS ESCRITO TÚ.\n\n` +
-        `Se sustituyen por los textos de fábrica: tus directivas de campaña y reglas de enfermedad. ` +
-        `Son ${propio.toLocaleString('es-ES')} caracteres tuyos y NO se pueden recuperar.\n\n` +
-        `Si solo querías ver las de fábrica para copiar alguna regla, cancela: esto no sirve para eso.\n\n` +
+        `Se sustituyen por las directivas genéricas de fábrica (${propio.toLocaleString('es-ES')} caracteres tuyos que NO se pueden recuperar).\n\n` +
         `¿Seguro que quieres empezar de cero?`
-      : '¿Deseas restaurar las directivas narrativas y de lore por defecto para este Tomo?';
+      : '¿Deseas restaurar las directivas narrativas por defecto para este Tomo?';
     const executeRestore = async () => {
       setInstructions(DEFAULT_DM_INSTRUCTIONS);
-      setDiseaseSystem('dnd5e_2024');
-      setAutoPenalties(true);
-      setExhaustionRules(DND2024_EXHAUSTION_RULES);
-      setCustomDiseaseRules(DEFAULT_DISEASE_CUSTOM_RULES);
-      await saveChanges(
-        DEFAULT_DM_INSTRUCTIONS,
-        {
-          system: 'dnd5e_2024',
-          autoPenalties: true,
-          exhaustionRules: DND2024_EXHAUSTION_RULES,
-          customRules: DEFAULT_DISEASE_CUSTOM_RULES
-        }
-      );
+      await saveChanges(DEFAULT_DM_INSTRUCTIONS);
     };
 
     if (onRequestConfirm) {
       onRequestConfirm(message, executeRestore);
-    } else if (window.confirm(message)) {
-      executeRestore();
+    } else {
+      setInlineConfirm({ message, onConfirm: executeRestore });
+    }
+  };
+
+  const handleLoadFaerunPreset = () => {
+    const propio = instructions?.length || 0;
+    const hayTrabajoPropio = propio > 400;
+    const message = hayTrabajoPropio
+      ? `⚠️ Esto sustituirá tus directivas actuales (${propio.toLocaleString('es-ES')} caracteres) por la plantilla de Faerûn (Reinos Olvidados · Modo Novela Ligero).\n\n¿Continuar?`
+      : '¿Cargar la plantilla de directivas para Faerûn (Reinos Olvidados · Modo Novela Ligero) en este Tomo?';
+
+    const executeLoad = async () => {
+      setInstructions(FAERUN_NOVELA_DM_INSTRUCTIONS);
+      await saveChanges(FAERUN_NOVELA_DM_INSTRUCTIONS);
+      setStyleSuccessNotice('Plantilla de Faerûn (Modo Novela Ligero) cargada y guardada.');
+    };
+
+    if (onRequestConfirm) {
+      onRequestConfirm(message, executeLoad);
+    } else {
+      setInlineConfirm({ message, onConfirm: executeLoad });
     }
   };
 
@@ -228,11 +140,12 @@ export const InstructionsView: React.FC<{
     };
 
     if (instructions.trim().length > 0) {
-      const message = '¿Deseas dejar las directivas en blanco? El modelo pasará a operar en modo default con las directivas maestras.';
+      const message =
+        '¿Deseas dejar las directivas en blanco? El modelo pasará a operar en modo default con las directivas genéricas.';
       if (onRequestConfirm) {
         onRequestConfirm(message, executeClear);
-      } else if (window.confirm(message)) {
-        executeClear();
+      } else {
+        setInlineConfirm({ message, onConfirm: executeClear });
       }
     } else {
       executeClear();
@@ -241,239 +154,31 @@ export const InstructionsView: React.FC<{
 
   return (
     <div className="flex-1 overflow-y-auto px-4 md:px-[5%] py-4 md:py-8 font-lora">
-
-
-
-
-      {/* NUEVA SECCIÓN DE CONFIGURACIÓN: GESTIÓN DE ENFERMEDADES, AGOTAMIENTO Y SALUD */}
-      <div className="bg-[var(--sidebar-bg)] border border-[rgba(139,69,19,0.25)] rounded-lg p-4 md:p-6 shadow-sm mb-6">
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-md bg-rose-900/20 text-rose-700 shrink-0">
-              <HeartPulse className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="font-cinzel text-base md:text-lg m-0 text-[var(--accent)] flex items-center gap-2">
-                Gestión de Enfermedades, Agotamiento y Salud
-              </h3>
-              <p className="text-xs text-[var(--text-secondary)] m-0 mt-0.5">
-                Define el sistema de fatiga/enfermedad y el grado de autonomía del Narrador para penalizar tiradas según el estado físico y mental del personaje.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 self-end sm:self-auto flex-wrap">
-            <span className="text-[11px] font-cinzel font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
-              {diseaseSystem === 'dnd5e_2024'
-                ? 'D&D 2024 (5.5e)'
-                : diseaseSystem === 'dnd5e'
-                ? 'D&D 5e Clásico'
-                : diseaseSystem === 'custom'
-                ? 'Personalizado'
-                : 'Solo Narrativo'}
-            </span>
-          </div>
-        </div>
-
-        {/* Selector de Sistema */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 mb-4">
-          <button
-            type="button"
-            onClick={() => {
-              setDiseaseSystem('dnd5e_2024');
-              scheduleDebouncedSave(undefined, { system: 'dnd5e_2024' });
-            }}
-            className={`p-3 rounded-lg border text-left cursor-pointer transition-all ${
-              diseaseSystem === 'dnd5e_2024'
-                ? 'bg-amber-900/15 border-[var(--accent)] shadow-xs ring-1 ring-[var(--accent)]'
-                : 'bg-[var(--bg-color)] border-[rgba(139,69,19,0.2)] hover:border-amber-700/50'
-            }`}
-          >
-            <div className="font-cinzel font-bold text-xs text-[var(--accent)] flex items-center justify-between mb-1">
-              <span>D&D 2024 / 5.5e</span>
-              {diseaseSystem === 'dnd5e_2024' && <Check className="w-3.5 h-3.5 text-green-700" />}
-            </div>
-            <p className="text-[11px] text-[var(--text-secondary)] m-0 leading-tight">
-              Agotamiento d20 acumulativo (-1 por nivel, 1-10) y penalización a la velocidad. Más fluido.
-            </p>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setDiseaseSystem('dnd5e');
-              scheduleDebouncedSave(undefined, { system: 'dnd5e' });
-            }}
-            className={`p-3 rounded-lg border text-left cursor-pointer transition-all ${
-              diseaseSystem === 'dnd5e'
-                ? 'bg-amber-900/15 border-[var(--accent)] shadow-xs ring-1 ring-[var(--accent)]'
-                : 'bg-[var(--bg-color)] border-[rgba(139,69,19,0.2)] hover:border-amber-700/50'
-            }`}
-          >
-            <div className="font-cinzel font-bold text-xs text-[var(--accent)] flex items-center justify-between mb-1">
-              <span>D&D 5e Clásico</span>
-              {diseaseSystem === 'dnd5e' && <Check className="w-3.5 h-3.5 text-green-700" />}
-            </div>
-            <p className="text-[11px] text-[var(--text-secondary)] m-0 leading-tight">
-              Tabla clásica de 6 niveles con desventaja escalonada, mitad de velocidad y reducción de PG máx.
-            </p>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setDiseaseSystem('custom');
-              scheduleDebouncedSave(undefined, { system: 'custom' });
-            }}
-            className={`p-3 rounded-lg border text-left cursor-pointer transition-all ${
-              diseaseSystem === 'custom'
-                ? 'bg-amber-900/15 border-[var(--accent)] shadow-xs ring-1 ring-[var(--accent)]'
-                : 'bg-[var(--bg-color)] border-[rgba(139,69,19,0.2)] hover:border-amber-700/50'
-            }`}
-          >
-            <div className="font-cinzel font-bold text-xs text-[var(--accent)] flex items-center justify-between mb-1">
-              <span>Personalizado</span>
-              {diseaseSystem === 'custom' && <Check className="w-3.5 h-3.5 text-green-700" />}
-            </div>
-            <p className="text-[11px] text-[var(--text-secondary)] m-0 leading-tight">
-              Reglas a medida para supervivencia extrema, infecciones, estrés mental o mecánicas propias.
-            </p>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setDiseaseSystem('narrative_only');
-              scheduleDebouncedSave(undefined, { system: 'narrative_only' });
-            }}
-            className={`p-3 rounded-lg border text-left cursor-pointer transition-all ${
-              diseaseSystem === 'narrative_only'
-                ? 'bg-amber-900/15 border-[var(--accent)] shadow-xs ring-1 ring-[var(--accent)]'
-                : 'bg-[var(--bg-color)] border-[rgba(139,69,19,0.2)] hover:border-amber-700/50'
-            }`}
-          >
-            <div className="font-cinzel font-bold text-xs text-[var(--accent)] flex items-center justify-between mb-1">
-              <span>Solo Narrativo</span>
-              {diseaseSystem === 'narrative_only' && <Check className="w-3.5 h-3.5 text-green-700" />}
-            </div>
-            <p className="text-[11px] text-[var(--text-secondary)] m-0 leading-tight">
-              Sin penalizadores matemáticos estrictos; las enfermedades y el cansancio solo se rolean en la historia.
-            </p>
-          </button>
-        </div>
-
-        {/* Conmutador de Penalizadores Automáticos */}
-        <div className="bg-[var(--bg-color)] p-3.5 rounded-lg border border-[rgba(139,69,19,0.2)] mb-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5">
-            <div className="p-1.5 rounded bg-amber-900/15 text-[var(--accent)] mt-0.5">
-              <Activity className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="font-cinzel text-xs font-bold text-[var(--text-primary)]">
-                Aplicar penalizadores automáticos según el estado de salud
-              </div>
-              <p className="text-[11px] text-[var(--text-secondary)] m-0 mt-0.5 leading-relaxed">
-                Permite al Narrador arbitrar y aplicar de forma autónoma desventajas, penalizaciones numéricas a tiradas de d20 o aumentos de CD cuando el protagonista sufra fiebres, venenos, frío, heridas abiertas o fatiga acumulada.
-              </p>
-            </div>
-          </div>
-
-          <label className="relative inline-flex items-center cursor-pointer shrink-0">
-            <input
-              type="checkbox"
-              checked={autoPenalties}
-              onChange={e => {
-                const checked = e.target.checked;
-                setAutoPenalties(checked);
-                scheduleDebouncedSave(undefined, { autoPenalties: checked });
+      {inlineConfirm && (
+        <div className="mb-4 p-4 rounded-lg border border-amber-500/40 bg-amber-50 dark:bg-amber-950/40 text-xs space-y-2.5">
+          <p className="m-0 whitespace-pre-wrap text-[var(--text-primary)]">{inlineConfirm.message}</p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setInlineConfirm(null)}
+              className="px-3 py-1.5 rounded border border-[var(--user-border)] text-[var(--text-secondary)] font-cinzel cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const fn = inlineConfirm.onConfirm;
+                setInlineConfirm(null);
+                fn();
               }}
-              className="sr-only peer"
-            />
-            <div className="w-11 h-6 bg-stone-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-stone-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--accent)]"></div>
-          </label>
-        </div>
-
-        {/* Presets Rápidos y Desplegable de Reglas */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[rgba(139,69,19,0.15)]">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[10px] font-cinzel font-bold uppercase text-[var(--text-secondary)] mr-1">
-              Plantillas rápidas:
-            </span>
-            <button
-              type="button"
-              onClick={() => handleApplyDiseasePreset('dnd5e_2024')}
-              className="text-[10px] font-cinzel font-semibold px-2 py-1 bg-amber-100/70 hover:bg-amber-200 text-amber-950 rounded border border-amber-300 transition-colors cursor-pointer"
+              className="px-3 py-1.5 rounded bg-[var(--accent)] text-[var(--on-accent)] font-cinzel font-bold cursor-pointer"
             >
-              Cargar D&D 2024 (Recomendado)
-            </button>
-            <button
-              type="button"
-              onClick={() => handleApplyDiseasePreset('dnd5e')}
-              className="text-[10px] font-cinzel font-semibold px-2 py-1 bg-amber-100/70 hover:bg-amber-200 text-amber-950 rounded border border-amber-300 transition-colors cursor-pointer"
-            >
-              Cargar D&D 5e Clásico
-            </button>
-            <button
-              type="button"
-              onClick={() => handleApplyDiseasePreset('grimdark')}
-              className="text-[10px] font-cinzel font-semibold px-2 py-1 bg-rose-100/70 hover:bg-rose-200 text-rose-950 rounded border border-rose-300 transition-colors cursor-pointer"
-            >
-              Supervivencia Grimdark
+              Confirmar
             </button>
           </div>
-
-          <button
-            type="button"
-            onClick={() => setShowDiseaseAdvanced(!showDiseaseAdvanced)}
-            className="text-xs font-cinzel font-bold text-[var(--accent)] hover:text-[var(--accent-hover)] flex items-center gap-1 cursor-pointer"
-          >
-            <Sliders className="w-3.5 h-3.5" />
-            {showDiseaseAdvanced ? 'Ocultar editor de reglas de salud' : 'Personalizar texto de reglas'}
-            {showDiseaseAdvanced ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-          </button>
         </div>
-
-        {/* Textareas para Reglas de Agotamiento y Enfermedad */}
-        {showDiseaseAdvanced && (
-          <div className="mt-4 pt-3 border-t border-[rgba(139,69,19,0.15)] grid grid-cols-1 md:grid-cols-2 gap-4 animate-[fadeIn_0.2s_ease]">
-            <div>
-              <div className="font-cinzel text-xs font-bold text-[var(--text-secondary)] mb-1.5 uppercase tracking-wide flex items-center gap-1.5">
-                <Flame className="w-3.5 h-3.5 text-amber-700" /> Reglas de Agotamiento, Fatiga y Estrés
-              </div>
-              <textarea
-                value={exhaustionRules}
-                onChange={e => {
-                  const val = e.target.value;
-                  setExhaustionRules(val);
-                  scheduleDebouncedSave(undefined, { exhaustionRules: val });
-                }}
-                onBlur={() => saveChanges()}
-                rows={5}
-                className="w-full bg-[var(--bg-color)] border border-[rgba(139,69,19,0.3)] p-2.5 rounded-lg text-xs font-mono outline-none focus:border-[var(--accent)] leading-relaxed resize-y"
-                placeholder="Describe cómo progresa el agotamiento y qué penalizaciones se aplican en cada nivel..."
-              />
-            </div>
-
-            <div>
-              <div className="font-cinzel text-xs font-bold text-[var(--text-secondary)] mb-1.5 uppercase tracking-wide flex items-center gap-1.5">
-                <ShieldAlert className="w-3.5 h-3.5 text-rose-700" /> Reglas de Contagio, Enfermedades y Cura
-              </div>
-              <textarea
-                value={customDiseaseRules}
-                onChange={e => {
-                  const val = e.target.value;
-                  setCustomDiseaseRules(val);
-                  scheduleDebouncedSave(undefined, { customRules: val });
-                }}
-                onBlur={() => saveChanges()}
-                rows={5}
-                className="w-full bg-[var(--bg-color)] border border-[rgba(139,69,19,0.3)] p-2.5 rounded-lg text-xs font-mono outline-none focus:border-[var(--accent)] leading-relaxed resize-y"
-                placeholder="Describe cómo se contraen las enfermedades, salvaciones periódicas y métodos de curación..."
-              />
-            </div>
-          </div>
-        )}
-      </div>
+      )}
 
       {/* SECCIÓN: ARBITRAJE DE TIRADAS Y DADOS DE PNJS (MANUAL VS AUTOMÁTICO) */}
       <div className="bg-[var(--sidebar-bg)] border border-[rgba(139,69,19,0.25)] rounded-lg p-4 md:p-6 shadow-sm mb-6">
@@ -572,12 +277,20 @@ export const InstructionsView: React.FC<{
               <Save className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Guardar</span>
             </button>
             <button
+              onClick={handleLoadFaerunPreset}
+              className="bg-[var(--bg-color)] text-[var(--text-primary)] border border-[rgba(139,69,19,0.3)] rounded p-2 sm:px-3 sm:py-1.5 text-xs font-cinzel font-semibold hover:border-[var(--accent)] hover:text-[var(--accent)] transition-all shadow-xs cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
+              title="Cargar la plantilla específica de Faerûn (Reinos Olvidados · Modo Novela Ligero)"
+              aria-label="Plantilla Faerûn"
+            >
+              <Scroll className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Plantilla Faerûn</span>
+            </button>
+            <button
               onClick={handleRestoreMasterInstructions}
               className="bg-[var(--msg-user)] text-[var(--accent)] border border-[var(--user-border)] rounded p-2 sm:px-3 sm:py-1.5 text-xs font-cinzel font-semibold hover:bg-[var(--accent)] hover:text-[var(--on-accent)] transition-all shadow-xs cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
-              title="Restaurar las directivas y reglas por defecto de la campaña"
+              title="Restaurar las directivas genéricas por defecto (Modo Novela Ligero)"
               aria-label="Restaurar directivas por defecto"
             >
-              <RefreshCw className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Restaurar directivas por defecto</span>
+              <RefreshCw className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Restaurar genéricas</span>
             </button>
           </div>
         </div>
@@ -607,7 +320,7 @@ export const InstructionsView: React.FC<{
           {instructions.trim().length > 0 ? (
             <div className="mb-2 text-[11px] leading-relaxed rounded-lg border border-amber-700/40 bg-amber-500/10 text-amber-950 dark:text-amber-100 px-2.5 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                ✏️ <strong>Directivas personalizadas activas</strong>: Estas directivas son las <strong>únicas instrucciones</strong> que recibirá el modelo. Si las dejas en blanco, el modelo pasará automáticamente al <strong>modo default</strong> con las directivas maestras.
+                ✏️ <strong>Directivas personalizadas activas</strong>: Estas directivas son las <strong>únicas instrucciones</strong> que recibirá el modelo (incluyendo cualquier regla de salud o enfermedades que quieras añadir). Si las dejas en blanco, el modelo pasará al <strong>modo default</strong>.
               </div>
               <button
                 type="button"
@@ -621,15 +334,15 @@ export const InstructionsView: React.FC<{
           ) : (
             <div className="mb-2 text-[11px] leading-relaxed rounded-lg border border-emerald-700/40 bg-emerald-500/10 text-emerald-950 dark:text-emerald-100 px-2.5 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                🛡️ <strong>Modo default activo</strong>: El campo de directivas está en blanco. El modelo operará con las <strong>directivas maestras canónicas por defecto</strong> de la campaña (D&D 5e: Forgotten Realms). Escribe aquí tus propias directivas para sustituirlas.
+                🛡️ <strong>Modo default activo</strong>: El campo de directivas está en blanco. El modelo operará con las <strong>directivas genéricas por defecto (Modo Novela Ligero)</strong>. Escribe aquí las tuyas o carga la plantilla de Faerûn para sustituirlas.
               </div>
               <button
                 type="button"
                 onClick={handleRestoreMasterInstructions}
                 className="text-[11px] underline font-cinzel font-semibold text-emerald-800 dark:text-emerald-200 hover:text-emerald-950 shrink-0 cursor-pointer self-start sm:self-auto"
-                title="Cargar texto de directivas por defecto para editarlo"
+                title="Cargar texto de directivas genéricas por defecto para editarlo"
               >
-                Cargar directivas por defecto
+                Cargar directivas genéricas
               </button>
             </div>
           )}
@@ -642,11 +355,10 @@ export const InstructionsView: React.FC<{
             }}
             onBlur={() => saveChanges()}
             className="w-full h-[400px] md:h-[600px] bg-[var(--sidebar-bg)] border border-[rgba(139,69,19,0.3)] p-3.5 rounded-lg text-xs md:text-sm font-mono outline-none focus:border-[var(--accent)] focus:bg-[var(--bg-color)] leading-relaxed resize-y"
-            placeholder="Directivas en blanco — El modelo operará en modo default (directivas maestras estándar de D&D 5e: Forgotten Realms). Escribe aquí tus directivas personalizadas para sustituirlas..."
+            placeholder="Directivas en blanco — El modelo operará en modo default (directivas genéricas Modo Novela Ligero). Escribe aquí tus directivas personalizadas (incluidas reglas de salud o enfermedades si las usas) para sustituirlas..."
           />
         </div>
       </div>
     </div>
   );
 };
-

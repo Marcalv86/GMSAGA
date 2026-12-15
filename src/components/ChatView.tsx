@@ -1,12 +1,9 @@
 import { AnteriormenteEn } from './AnteriormenteEn';
-import React, { useState, useRef, useEffect, useMemo, useCallback, lazy, Suspense } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { Chat, PlayerCharacter, Project, ProjectFile, RecuerdoEpisodicoNPC, NPC, EntradaDeBitacora } from '../types';
 import { YouTubePreview } from './YouTubePreview';
 import { SpotifyPreview } from './SpotifyPreview';
-const CreativeStudioModal = lazy(() =>
-  import('./CreativeStudioModal').then(m => ({ default: m.CreativeStudioModal }))
-);
 import { OpcionesDeTransicion, SceneTransitionModal } from './SceneTransitionModal';
 import { EmojiPickerPopover } from './EmojiPickerPopover';
 import { parseRollRequests, stripRollRequests, stripStateTag, parsePreguntasDeMesa, RollRequest } from '../utils/rollRequests';
@@ -14,8 +11,6 @@ import { formatNarrativeText } from '../utils/textFormatter';
 import { parseMessageSegments, RollBadgeCard } from './RollBadge';
 import { parseSceneHUD, SceneHUDCard } from './SceneHUDCard';
 import {
-  CALENDARIO_FANTASTICO,
-  aDiaAbsoluto,
   calendarioValido,
   fechaLegible
 } from '../utils/campaignCalendar';
@@ -63,10 +58,8 @@ import {
   Users,
   Trash2,
   X,
-  Mic,
   MoreHorizontal,
   Copy,
-  MicOff,
   FileText,
   Pin
 } from 'lucide-react';
@@ -802,12 +795,9 @@ export const ChatView: React.FC<{
   estaCerrado?: boolean;
   /** 📜 La entrada de la Bitácora del capítulo anterior, para el «Anteriormente en…». */
   anteriormente?: EntradaDeBitacora;
-  /** En una campaña sin jugar todavía: abrir «Traer de Claude». */
-  onTraerDeClaude?: () => void;
 }> = ({
   chat,
   anteriormente,
-  onTraerDeClaude,
   chapterIndex,
   isGenerating,
   isStreaming,
@@ -830,9 +820,7 @@ export const ChatView: React.FC<{
   onOpenNovelReader,
   isBackgroundSyncing,
   project,
-  files = [],
   onUpdateProject,
-  onNavigateToDiary,
   isNearTokenLimit,
   chatTokensCount,
   onCreateNewChat,
@@ -876,13 +864,6 @@ export const ChatView: React.FC<{
     index: number;
     role: 'user' | 'model';
     isLast: boolean;
-  } | null>(null);
-
-  // Modal de Estudio Creativo (Bardo / Imagen / Video / Voz)
-  const [studioModal, setStudioModal] = useState<{
-    isOpen: boolean;
-    tab: 'music' | 'image' | 'video' | 'voice';
-    sceneText?: string;
   } | null>(null);
 
   // Modal Roleplay: Pin / Recordar frase a un PNJ
@@ -1136,82 +1117,6 @@ export const ChatView: React.FC<{
       }, 20);
     } else {
       setInputText(prev => (prev ? `${prev} ${emoji}` : emoji));
-    }
-  };
-
-  // Reconocimiento y Dictado por Voz en tiempo real
-  const [isListening, setIsListening] = useState(false);
-  const [speechNotice, setSpeechNotice] = useState<string | null>(null);
-  const speechBaseTextRef = useRef<string>('');
-  const recognitionRef = useRef<any>(null);
-
-  const toggleSpeechRecognition = () => {
-    setSpeechNotice(null);
-    if (isListening) {
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch {}
-      }
-      setIsListening(false);
-      return;
-    }
-
-    const SpeechRec =
-      (window as unknown as { SpeechRecognition?: any; webkitSpeechRecognition?: any }).SpeechRecognition ||
-      (window as unknown as { SpeechRecognition?: any; webkitSpeechRecognition?: any }).webkitSpeechRecognition;
-
-    if (!SpeechRec) {
-      setSpeechNotice('Tu navegador no soporta reconocimiento de voz nativo en esta ventana. Prueba con Google Chrome, Edge o Safari.');
-      return;
-    }
-
-    try {
-      const rec = new SpeechRec();
-      rec.continuous = true;
-      rec.interimResults = true;
-      rec.lang = 'es-ES';
-
-      speechBaseTextRef.current = inputText;
-      let accumulated = '';
-
-      rec.onstart = () => {
-        setIsListening(true);
-      };
-
-      rec.onresult = (event: any) => {
-        let interim = '';
-        for (let i = event.resultIndex; i < event.results.length; ++i) {
-          if (event.results[i].isFinal) {
-            accumulated += event.results[i][0].transcript + ' ';
-          } else {
-            interim += event.results[i][0].transcript;
-          }
-        }
-        const spoken = (accumulated + interim).trim();
-        const base = speechBaseTextRef.current.trim();
-        setInputText(base ? `${base} ${spoken}` : spoken);
-      };
-
-      rec.onerror = (event: any) => {
-        console.warn('Speech recognition error/warning:', event.error);
-        if (event.error === 'not-allowed') {
-          setSpeechNotice('Permiso de micrófono denegado. Permite el acceso al micrófono en el navegador para dictar tus acciones de rol.');
-        } else if (event.error !== 'no-speech') {
-          setSpeechNotice(`Aviso de dictado: ${event.error}`);
-        }
-        setIsListening(false);
-      };
-
-      rec.onend = () => {
-        setIsListening(false);
-      };
-
-      recognitionRef.current = rec;
-      rec.start();
-    } catch (err) {
-      console.error('Error starting speech recognition:', err);
-      setIsListening(false);
     }
   };
 
@@ -1701,20 +1606,6 @@ export const ChatView: React.FC<{
                 <p className="text-xs sm:text-sm text-[var(--text-secondary)] italic font-lora leading-relaxed">
                   Escribe la primera acción de tu personaje o espera a que el Narrador inicie el relato automáticamente.
                 </p>
-                {onTraerDeClaude && (
-                  <button
-                    onClick={onTraerDeClaude}
-                    className="mt-5 w-full rounded-xl border border-[var(--accent)]/40 bg-[color-mix(in_srgb,var(--accent)_7%,var(--surface))] hover:border-[var(--accent)] px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-all shadow-xs"
-                  >
-                    <span className="text-2xl leading-none" aria-hidden>📥</span>
-                    <span className="flex flex-col">
-                      <span className="font-cinzel font-bold text-sm text-[var(--accent)]">¿Vienes de Claude? Trae tu partida</span>
-                      <span className="text-[11px] text-[var(--text-secondary)] not-italic">
-                        Cuaderno, Bitácora, memoria del proyecto y tus sesiones como capítulos.
-                      </span>
-                    </span>
-                  </button>
-                )}
               </div>
             ) : (
               <ChatMessagesList
@@ -2236,23 +2127,6 @@ export const ChatView: React.FC<{
 
         {/* Input Field & Attachments */}
         <div className="max-w-[900px] mx-auto relative">
-          {speechNotice && (
-            <div className="mb-2 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs flex items-center justify-between gap-2 shadow-xs animate-in fade-in duration-150">
-              <div className="flex items-center gap-2">
-                <Mic className="w-4 h-4 text-amber-600 shrink-0" />
-                <span>{speechNotice}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSpeechNotice(null)}
-                className="p-1 rounded hover:bg-amber-500/20 text-amber-800 dark:text-amber-300 transition-colors cursor-pointer"
-                title="Cerrar aviso"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-
           {/* Ventana rápida flotante de emojis */}
           <EmojiPickerPopover
             isOpen={isEmojiPickerOpen}
@@ -2278,31 +2152,19 @@ export const ChatView: React.FC<{
 
             {/* Botón único de opciones y herramientas de entrada */}
             <div className="relative shrink-0" ref={actionsMenuRef}>
-              {isListening ? (
-                <button
-                  type="button"
-                  onClick={toggleSpeechRecognition}
-                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center shrink-0 transition-all cursor-pointer bg-red-600 text-white animate-pulse shadow-md shadow-red-500/40 ring-2 ring-red-400"
-                  title="Detener dictado por voz"
-                  aria-label="Detener dictado por voz"
-                >
-                  <MicOff className="w-4 h-4" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setIsActionsMenuOpen(prev => !prev)}
-                  className={`w-8 h-8 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center shrink-0 transition-all cursor-pointer ${
-                    isActionsMenuOpen
-                      ? 'bg-[var(--accent)] text-[var(--on-accent)] shadow-xs scale-105'
-                      : 'text-[var(--accent)] hover:text-[var(--accent-hover)] hover:bg-[var(--glass)] active:scale-95'
-                  }`}
-                  title="Opciones de entrada: adjuntar archivos, emojis, dictado por voz..."
-                  aria-label="Opciones de entrada"
-                >
-                  <Plus className={`w-4 h-4 transition-transform duration-200 ${isActionsMenuOpen ? 'rotate-45' : ''}`} />
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setIsActionsMenuOpen(prev => !prev)}
+                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center shrink-0 transition-all cursor-pointer ${
+                  isActionsMenuOpen
+                    ? 'bg-[var(--accent)] text-[var(--on-accent)] shadow-xs scale-105'
+                    : 'text-[var(--accent)] hover:text-[var(--accent-hover)] hover:bg-[var(--glass)] active:scale-95'
+                }`}
+                title="Opciones de entrada: buscar, adjuntar archivos, emojis..."
+                aria-label="Opciones de entrada"
+              >
+                <Plus className={`w-4 h-4 transition-transform duration-200 ${isActionsMenuOpen ? 'rotate-45' : ''}`} />
+              </button>
 
               {/* Menú flotante de opciones */}
               {isActionsMenuOpen && (
@@ -2379,38 +2241,7 @@ export const ChatView: React.FC<{
                       </div>
                     </button>
 
-                    {/* Opción 3: Dictado por Voz */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsActionsMenuOpen(false);
-                        toggleSpeechRecognition();
-                      }}
-                      className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg hover:bg-[var(--surface-soft)] text-left transition-colors cursor-pointer group"
-                    >
-                      <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform ${
-                        isListening
-                          ? 'bg-red-500 text-white'
-                          : 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20'
-                      }`}>
-                        {isListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="font-cinzel text-xs font-bold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors flex items-center justify-between">
-                          <span>Dictado por Voz</span>
-                          {isListening && (
-                            <span className="text-[9px] bg-red-500 text-white px-1.5 py-0.2 rounded-full animate-pulse font-sans">
-                              Grabando
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-[var(--text-secondary)] truncate">
-                          {isListening ? 'Pulsa para detener' : 'Habla para escribir tu acción'}
-                        </div>
-                      </div>
-                    </button>
-
-                    {/* Opción 4: Tiradas de PNJs y DM Manuales */}
+                    {/* Opción 3: Tiradas de PNJs y DM Manuales */}
                     {onUpdateProject && (
                       <button
                         type="button"
@@ -2523,10 +2354,7 @@ export const ChatView: React.FC<{
                   handleSend();
                 }
               }}
-              // El cajón mide 38px de alto y el texto de ayuda ocupaba dos
-              // líneas en el móvil, así que se veía cortado por la mitad. Lo
-              // del micrófono ya lo cuenta el propio botón del micrófono.
-              placeholder={isListening ? '🎙️ Escuchando...' : '¿Qué hace tu personaje?'}
+              placeholder="¿Qué hace tu personaje?"
               className="flex-1 bg-transparent border-none text-[var(--text-primary)] text-sm sm:text-base md:text-lg outline-none resize-none min-h-[38px] max-h-[140px] md:max-h-[220px] py-2 px-1 font-lora leading-normal placeholder:text-[var(--text-secondary)] placeholder:opacity-60 overflow-y-auto"
               rows={1}
             />
@@ -2742,31 +2570,6 @@ export const ChatView: React.FC<{
           <Pin className="w-4 h-4 text-purple-400" />
           <span>{pinToast}</span>
         </div>
-      )}
-
-      {/* Creative Studio Modal (Bardo, Música, Imagen, Video, Voz) */}
-      {studioModal?.isOpen && (
-        <Suspense fallback={null}>
-          <CreativeStudioModal
-            isOpen={studioModal.isOpen}
-            initialTab={studioModal.tab}
-            sceneText={studioModal.sceneText}
-            lastSceneText={studioModal.sceneText}
-            project={project}
-            files={files}
-            selectedAbsDay={
-              project?.currentDate
-                ? aDiaAbsoluto(project.calendar || CALENDARIO_FANTASTICO, project.currentDate)
-                : undefined
-            }
-            onUpdateProject={onUpdateProject}
-            onNavigateToDiary={onNavigateToDiary}
-            onClose={() => setStudioModal(null)}
-            onInsertIntoChat={(text: string) => {
-              setInputText(prev => (prev ? `${prev}\n\n${text}` : text));
-            }}
-          />
-        </Suspense>
       )}
 
       {/* Scene Transition & Time Skip Modal */}

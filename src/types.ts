@@ -796,7 +796,13 @@ export interface IlustracionCandidata {
 export interface DocumentosVivos {
   /** 🕯️ Cuaderno del GM, en Markdown. Oculto para la jugadora. */
   cuaderno: string;
-  /** 🎒 Ficha viva: estado, dinero, inventario y lista de compras. Visible y editable. */
+  /** 🎭 Reparto: estado de campaña de PNJs clave, Estrés, Afinidad, Atracción, qué sabe cada uno y diarios de vínculo. */
+  reparto?: string;
+  /** 🗺️ Mapa de la biblioteca: índice de documentos de consulta, secciones, palabras clave, imágenes y escalas. */
+  mapa_biblioteca?: string;
+  /** 📘 Guía del módulo: resumen del módulo activo, villanos, secretos y adaptación al PJ. */
+  guia_modulo?: string;
+  /** 🎒 Ficha viva: presente del PJ, salud, contadores, dinero, inventario por ubicación, objetivos y pendientes. Visible y editable. */
   ficha: string;
   /** 📖 Bitácora: una entrada por capítulo (o por parte), que se añade y no se reescribe. */
   bitacora: EntradaDeBitacora[];
@@ -807,6 +813,9 @@ export interface DocumentosVivos {
   /** Versiones anteriores de cada documento, la más reciente al final. */
   versiones?: {
     cuaderno: VersionDeDocumento[];
+    reparto?: VersionDeDocumento[];
+    mapa_biblioteca?: VersionDeDocumento[];
+    guia_modulo?: VersionDeDocumento[];
     ficha: VersionDeDocumento[];
     cronica?: VersionDeDocumento[];
   };
@@ -826,6 +835,10 @@ export interface Memory {
   purpose_and_context?: string;
   tools_and_resources?: string;
   raw_project_memory?: string;
+  /** Resumen breve de preferencias de narración, tono y lore de la campaña. */
+  preferencesSummary?: string;
+  /** Marca temporal de la última actualización de Preferencias. */
+  preferencesUpdatedAt?: number;
   memory_edits?: ProjectMemoryEdit[];
   player_character?: PlayerCharacter;
   visual_memory?: VisualMemoryItem[];

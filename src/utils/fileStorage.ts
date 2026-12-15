@@ -86,7 +86,10 @@ export function getDB(): Promise<IDBDatabase> {
         const req = indexedDB.open(DB_NAME, DB_VERSION);
         req.onupgradeneeded = event => createStores((event.target as IDBOpenDBRequest).result);
         req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
+        req.onerror = () => {
+          dbPromise = null;
+          reject(req.error);
+        };
       };
       del.onsuccess = retry;
       del.onerror = retry;
@@ -95,6 +98,7 @@ export function getDB(): Promise<IDBDatabase> {
 
     request.onerror = () => {
       console.error('IndexedDB open error:', request.error);
+      dbPromise = null;
       reject(request.error);
     };
   });
@@ -129,14 +133,43 @@ export function cleanupLocalStorageQuota(): void {
 }
 
 /**
- * Strips heavy data (like huge raw base64 thumbnails or files) before placing into localStorage
+ * Strips heavy data (like huge raw base64 thumbnails, portraits, maps, or files)
+ * before placing into localStorage (full data always lives safely in IndexedDB).
  */
+const stripHeavyDataUrl = (val?: string): string | undefined =>
+  val && val.startsWith('data:image/') && val.length > 4096 ? undefined : val;
+
 export function sanitizeProjectsForLocalStorage(projects: Project[]): Project[] {
   return projects.map(p => ({
     ...p,
     files: [], // Do not keep files array inside project in localStorage
     memory: {
       ...p.memory,
+      player_character: p.memory?.player_character
+        ? {
+            ...p.memory.player_character,
+            portrait: stripHeavyDataUrl(p.memory.player_character.portrait)
+          }
+        : p.memory?.player_character,
+      companions: (p.memory?.companions || []).map(comp => ({
+        ...comp,
+        portrait: stripHeavyDataUrl(comp.portrait)
+      })),
+      npcs: (p.memory?.npcs || []).map(npc => ({
+        ...npc,
+        portrait: stripHeavyDataUrl(npc.portrait),
+        characterSheet: npc.characterSheet
+          ? {
+              ...npc.characterSheet,
+              portrait: stripHeavyDataUrl(npc.characterSheet.portrait)
+            }
+          : npc.characterSheet
+      })),
+      locations: (p.memory?.locations || []).map(loc => ({
+        ...loc,
+        portrait: stripHeavyDataUrl(loc.portrait)
+      })),
+      retratos_guardados: [],
       visual_memory: (p.memory?.visual_memory || []).map(vm => ({
         id: vm.id,
         fileId: vm.fileId,
@@ -197,6 +230,12 @@ export async function deleteProjectFilesFromDB(projectId: string): Promise<void>
     const tx = db.transaction(FILES_STORE, 'readwrite');
     const store = tx.objectStore(FILES_STORE);
     store.delete(`project_${projectId}`);
+
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+    });
   } catch (e) {
     console.error('Error deleting project files from DB:', e);
   }
@@ -210,6 +249,12 @@ export async function saveProjectsToDB(projects: Project[]): Promise<void> {
     const tx = db.transaction(APP_STORE, 'readwrite');
     const store = tx.objectStore(APP_STORE);
     store.put({ key: 'projects', data: projects });
+
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+    });
   } catch (e) {
     console.error('IndexedDB save projects error:', e);
   }
@@ -243,6 +288,12 @@ export async function saveChatsToDB(projectId: string, chats: Chat[]): Promise<v
     const tx = db.transaction(APP_STORE, 'readwrite');
     const store = tx.objectStore(APP_STORE);
     store.put({ key: `chats_${projectId}`, data: chats });
+
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+    });
   } catch (e) {
     console.error('IndexedDB save chats error:', e);
   }

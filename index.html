@@ -39,19 +39,16 @@
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
     <script>
-      // Clean up any stale service workers or caches from earlier builds
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.getRegistrations().then(registrations => {
-          for (const reg of registrations) {
-            reg.unregister().catch(() => {});
-          }
-        });
-      }
-      if ('caches' in window) {
-        caches.keys().then(names => {
-          names.forEach(name => {
-            caches.delete(name);
-          });
+      // Register network-first PWA service worker in production (skip localhost dev server)
+      if (
+        'serviceWorker' in navigator &&
+        location.hostname !== 'localhost' &&
+        location.hostname !== '127.0.0.1'
+      ) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker
+            .register('./sw.js', { updateViaCache: 'none' })
+            .catch(() => {});
         });
       }
     </script>

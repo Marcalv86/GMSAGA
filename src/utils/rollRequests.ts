@@ -23,31 +23,53 @@ export interface RollRequest {
 const ROLL_REQUEST_RE =
   /(?:\*{1,2})?\[\s*(?:petici[oó]n\s+de\s+(?:tirada|salvaci[oó]n)|tirada\s+requerida)\s*:\s*([^\]]+)\](?:\*{1,2})?/gi;
 
+const DICE_LINE_RE =
+  /^[ \t]*(?:\*{1,2})?`?🎲[ \t]*([^\n`]+?(?:\b(?:cd|dc|dificultad)\s*[:=]?\s*\d{1,3}|\bd20\b[^\n`]*))`?(?:\*{1,2})?[ \t]*$/gim;
+
 export function parseRollRequests(text: string): RollRequest[] {
-  if (!text || (!text.toLowerCase().includes('tirada') && !text.toLowerCase().includes('salvaci'))) return [];
+  if (!text) return [];
+  const lower = text.toLowerCase();
+  const hasBracket = lower.includes('tirada') || lower.includes('salvaci');
+  const hasDice = text.includes('🎲');
+  if (!hasBracket && !hasDice) return [];
+
   const out: RollRequest[] = [];
   const seen = new Set<string>();
-  ROLL_REQUEST_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = ROLL_REQUEST_RE.exec(text)) !== null) {
-    const rawContent = (match[1] || '').trim();
-    if (!rawContent) continue;
 
+  const pushMatch = (rawContent: string, fullMatch: string) => {
+    const clean = rawContent.trim();
+    if (!clean) return;
     let dc: number | undefined = undefined;
-    const cdMatch = rawContent.match(/(?:cd|dc|dificultad)\s*[:=]?\s*(\d{1,3})/i);
+    const cdMatch = clean.match(/(?:cd|dc|dificultad)\s*[:=]?\s*(\d{1,3})/i);
     if (cdMatch) {
       dc = Number(cdMatch[1]);
     }
-
-    const key = rawContent.toLowerCase();
-    if (seen.has(key)) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
     seen.add(key);
     out.push({
-      skill: rawContent,
+      skill: clean,
       dc,
-      raw: match[0]
+      raw: fullMatch
     });
+  };
+
+  if (hasBracket) {
+    ROLL_REQUEST_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = ROLL_REQUEST_RE.exec(text)) !== null) {
+      pushMatch(match[1] || '', match[0]);
+    }
   }
+
+  if (hasDice) {
+    DICE_LINE_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = DICE_LINE_RE.exec(text)) !== null) {
+      pushMatch(match[1] || '', match[0]);
+    }
+  }
+
   return out;
 }
 
@@ -55,8 +77,10 @@ export function parseRollRequests(text: string): RollRequest[] {
 export function stripRollRequests(text: string): string {
   if (!text) return text;
   ROLL_REQUEST_RE.lastIndex = 0;
+  DICE_LINE_RE.lastIndex = 0;
   return text
     .replace(ROLL_REQUEST_RE, '')
+    .replace(DICE_LINE_RE, '')
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')

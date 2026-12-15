@@ -1,4 +1,3 @@
-import type { SesionDeChat } from './utils/importarSesiones';
 import { useState, useEffect, useRef, Suspense, lazy, useMemo } from 'react';
 import {
   ArchiveRestore,
@@ -48,12 +47,6 @@ import { recargarConLaVersionNueva, vigilarVersion } from './utils/versionCheck'
 import { Logger } from './components/Logger';
 
 // Carga perezosa (Code Splitting) de modales y vistas pesadas
-const TraerDeClaudeModal = lazy(() =>
-  import('./components/TraerDeClaudeModal').then(m => ({ default: m.TraerDeClaudeModal }))
-);
-const ImportarSesionesModal = lazy(() =>
-  import('./components/ImportarSesionesModal').then(m => ({ default: m.ImportarSesionesModal }))
-);
 const NovelReaderView = lazy(() =>
   import('./components/NovelReaderView').then(m => ({ default: m.NovelReaderView }))
 );
@@ -66,16 +59,12 @@ const InstallAppModal = lazy(() =>
 const LocalStorageModal = lazy(() =>
   import('./components/LocalStorageModal').then(m => ({ default: m.LocalStorageModal }))
 );
-const ImportCampaignModal = lazy(() =>
-  import('./components/ImportCampaignModal').then(m => ({ default: m.ImportCampaignModal }))
-);
 import { logError, logInfo, logWarn } from './utils/logger';
 import { presionDelMinuto } from './utils/callLog';
 import { conciliarAfinidadesTrasSincronizar } from './utils/affinityProgression';
 import { aplicarEtiquetados, OrdenDeEtiquetado } from './utils/ordenesDeMesa';
 import { sanitizeProjectMemory, esNombreDeProtagonista } from './utils/sanitizers';
 import { asegurarFichaCompletaNpc } from './utils/canonicalNpcStats';
-import { ExtractedCampaignResult } from './utils/campaignImporter';
 import { writeCampaignToDisk } from './utils/diskBackup';
 import {
   saveFilesToDB,
@@ -150,6 +139,7 @@ import {
   cupoDiarioAgotado,
   getBackgroundTaskModel
 } from './utils/geminiHelper';
+import { esModeloLocal, nombreModeloLocal } from './utils/localGemma';
 import { convertirChatAArchivoDeConsulta, buscarArchivoDeCapitulo, desarchivarCapitulo } from './utils/chapterArchiver';
 import { backgroundHeartbeat } from './utils/backgroundHeartbeat';
 import { guardarMesa, leerMesa, hayMensajesSinLeerEnMesa, marcarMesaLeida, MensajeDeMesa } from './utils/mesaStorage';
@@ -165,10 +155,10 @@ import {
   sincronizarFichasConDocumentos,
   reflejarSecretosEnCuaderno,
   entradaAnteriorA,
-  aplicarImportacionDeClaude,
   aplicarCambiosDeDocumento,
   type CambioDeDocumento,
   sembrarSeccionesVacias,
+  textoDocumentoVivo,
   totalDeEntradas
 } from './utils/documentosVivos';
 import { aplicarAprendizajes, nadaAprendido, reconstruirAprendido } from './utils/aprendizajeTag';
@@ -198,8 +188,7 @@ import {
   iconoDeHito,
   marcoDeLugar,
   obtenerInfoRelacion,
-  parsearFechaTexto,
-  leerFechaDeHud
+  parsearFechaTexto
 } from './utils/campaignCalendar';
 import { actualizarAfinidadNpc } from './utils/affinityProgression';
 import { coincidenNombresNpc, deduplicarListaNpcs } from './utils/npcMatcher';
@@ -325,7 +314,9 @@ export default function App() {
     localStorage.setItem('gmstudio_theme', theme);
   }, [theme]);
   const [loadingText, setLoadingText] = useState('');
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  );
   const [selectedMapFile, setSelectedMapFile] = useState<ProjectFile | null>(null);
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
@@ -338,7 +329,6 @@ export default function App() {
   const [isApiKeyModalOpen, setIsApiKeyModalOpen] = useState(false);
   const [currentActiveModel, setCurrentActiveModel] = useState<string>(() => getStoredModel());
   const [isLocalStorageModalOpen, setIsLocalStorageModalOpen] = useState(false);
-  const [isImportCampaignModalOpen, setIsImportCampaignModalOpen] = useState(false);
   /**
    * Cuánto se espera desde el último archivo antes de revincular la biblioteca.
    *
@@ -361,8 +351,6 @@ export default function App() {
   // Protección del almacenamiento: sin esto el navegador puede borrar la campaña
   // por su cuenta cuando anda justo de espacio.
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
-  const [importandoSesiones, setImportandoSesiones] = useState(false);
-  const [traerDeClaude, setTraerDeClaude] = useState(false);
   const [isManuallySaved, setIsManuallySaved] = useState(false);
 
   const handleManualSaveCampaign = async () => {
@@ -431,9 +419,15 @@ export default function App() {
           'Te queda poco espacio de almacenamiento en el navegador. Exporta la campaña a JSON desde el menú lateral antes de seguir subiendo imágenes.'
         );
       } else if (supported && !persisted) {
-        setStorageWarning(
-          'El navegador no ha garantizado el almacenamiento de esta app, así que podría borrar la campaña si se queda sin espacio. Instálala como aplicación, o exporta tu campaña a JSON de vez en cuando.'
-        );
+        let dismissed = false;
+        try {
+          dismissed = localStorage.getItem('gmstudio_storage_warning_dismissed') === '1';
+        } catch {}
+        if (!dismissed) {
+          setStorageWarning(
+            'El navegador no ha garantizado el almacenamiento de esta app, así que podría borrar la campaña si se queda sin espacio. Instálala como aplicación, o exporta tu campaña a JSON de vez en cuando.'
+          );
+        }
       }
     })();
     return () => {
@@ -2103,7 +2097,11 @@ export default function App() {
           source: 'ai' as const
         }));
       if (!nuevas.length) return mem;
-      return { ...mem, memory_edits: [...previas, ...nuevas].slice(-TOPE_NOTAS_DE_MEMORIA) };
+      return {
+        ...mem,
+        memory_edits: [...previas, ...nuevas].slice(-TOPE_NOTAS_DE_MEMORIA),
+        preferencesUpdatedAt: Date.now()
+      };
     });
   };
 
@@ -2204,29 +2202,41 @@ export default function App() {
      * anterior para deshacer; lo que no casa se dice, no se calla.
      */
     if (orden.documentos?.length) {
-      const aplicar = (docs: NonNullable<NonNullable<Project['memory']>['documentos_vivos']>) => {
-        const cambios: Partial<Record<'cuaderno' | 'ficha', string>> = {};
+      const ICONO_DOC: Record<'cuaderno' | 'reparto' | 'mapa_biblioteca' | 'guia_modulo' | 'ficha', string> = {
+        cuaderno: '🕯️',
+        reparto: '🎭',
+        mapa_biblioteca: '🗺️',
+        guia_modulo: '📘',
+        ficha: '🎒'
+      };
+      const aplicar = (
+        docs: NonNullable<NonNullable<Project['memory']>['documentos_vivos']>,
+        pjName?: string
+      ) => {
+        const cambios: Partial<Record<'cuaderno' | 'reparto' | 'mapa_biblioteca' | 'guia_modulo' | 'ficha', string>> = {};
         const hechos: string[] = [];
         const fallidos: string[] = [];
-        for (const cual of ['cuaderno', 'ficha'] as const) {
+        for (const cual of ['cuaderno', 'reparto', 'mapa_biblioteca', 'guia_modulo', 'ficha'] as const) {
           const suyos = orden.documentos!.filter(c => c.cual === cual);
           if (!suyos.length) continue;
-          const r = aplicarCambiosDeDocumento(docs[cual], suyos);
-          hechos.push(...r.hechos.map(h => `${cual === 'ficha' ? '🎒' : '🕯️'} ${h}`));
+          const baseDoc = textoDocumentoVivo(docs, cual, pjName);
+          const r = aplicarCambiosDeDocumento(baseDoc, suyos);
+          hechos.push(...r.hechos.map(h => `${ICONO_DOC[cual]} ${h}`));
           fallidos.push(...r.fallidos);
-          if (r.doc !== docs[cual]) cambios[cual] = r.doc;
+          if (r.doc !== baseDoc) cambios[cual] = r.doc;
         }
         return { cambios, hechos, fallidos };
       };
-      const actuales = projectsRef.current.find(pr => pr.id === currentPIdRef.current)?.memory?.documentos_vivos;
+      const proyectoActual = projectsRef.current.find(pr => pr.id === currentPIdRef.current);
+      const actuales = proyectoActual?.memory?.documentos_vivos;
       if (!actuales) {
         aplicado.push('⚠️ No entró: esta campaña todavía no tiene documentos vivos');
       } else {
-        const { hechos, fallidos } = aplicar(actuales);
+        const { hechos, fallidos } = aplicar(actuales, proyectoActual?.memory?.player_character?.name);
         await handleUpdateProjectField(prev => {
           const docs = prev.memory?.documentos_vivos;
           if (!docs) return {};
-          const { cambios } = aplicar(docs);
+          const { cambios } = aplicar(docs, prev.memory?.player_character?.name);
           if (!Object.keys(cambios).length) return {};
           return {
             memory: sincronizarFichasConDocumentos({
@@ -2890,10 +2900,15 @@ export default function App() {
           };
         });
 
-      // 1. La Bitácora y la marca de lo leído, siempre. El Cuaderno también, salvo que haya podado mucho.
+      // 1. La Bitácora y la marca de lo leído, siempre. El Cuaderno y los otros documentos del GM también, salvo poda fuerte en Cuaderno.
       await handleUpdateProjectField(p => {
         const actuales = p.memory?.documentos_vivos || docs;
-        let d = mermaCuaderno.length ? actuales : reescribirDocumentos(actuales, { cuaderno: res.cuaderno }, etiqueta);
+        const cambiosGm: Partial<Record<'cuaderno' | 'reparto' | 'mapa_biblioteca' | 'guia_modulo', string>> = {};
+        if (!mermaCuaderno.length && res.cuaderno) cambiosGm.cuaderno = res.cuaderno;
+        if (res.reparto) cambiosGm.reparto = res.reparto;
+        if (res.mapa_biblioteca) cambiosGm.mapa_biblioteca = res.mapa_biblioteca;
+        if (res.guia_modulo) cambiosGm.guia_modulo = res.guia_modulo;
+        let d = Object.keys(cambiosGm).length ? reescribirDocumentos(actuales, cambiosGm, etiqueta) : actuales;
         if (res.bitacora) d = anotarEnBitacora(d, { chatId: chat.id, capitulo: chat.name, texto: res.bitacora });
         if (res.cronica) {
           const ilustraciones = extraerCandidatosIlustracion(res.cronica, chat.name);
@@ -3082,110 +3097,6 @@ export default function App() {
       sembrandoCuaderno.current = false;
       setTopProgress({ active: false, label: '', type: 'sync' });
     }
-  };
-
-  /*
-   * 📥 SESIONES IMPORTADAS COMO CAPÍTULOS.
-   *
-   * Entran cerradas y delante de las que ya haya, en el orden elegido. Se
-   * marcan como ya volcadas: su estado llega por el Cuaderno y la Bitácora
-   * importados, y volcarlas otra vez duplicaría la historia.
-   */
-  /** 📥 Cuaderno, Bitácora y memoria del proyecto pegados desde Claude. */
-  const importarDocumentosDeClaude = async (pegado: { cuaderno: string; bitacora: string; memoria: string }) => {
-    const actual = projectsRef.current.find(pr => pr.id === currentPIdRef.current)?.memory;
-    if (!actual) return [];
-    const { resumen } = aplicarImportacionDeClaude(actual, pegado);
-    await handleUpdateMemory(mem => (mem ? aplicarImportacionDeClaude(mem, pegado).memoria : mem));
-    logInfo('memory_sync', 'Importado desde Claude', resumen.join(' · '));
-    return resumen;
-  };
-
-  const importarSesiones = async (sesiones: SesionDeChat[]) => {
-    const pid = currentPIdRef.current;
-    if (!pid || !sesiones.length) return;
-    const base = Date.now();
-    const nuevas: Chat[] = sesiones.map((s, i) => ({
-      id: `cap_imp_${base}_${i}`,
-      name: s.nombre,
-      autoTitled: true,
-      messages: s.mensajes
-    }));
-    const actuales = currentChatsRef.current;
-    /*
-     * Toda la lista en orden, no solo delante: la app trata como capítulo en
-     * curso al ÚLTIMO, así que si las importadas quedan detrás del que se está
-     * jugando (o desordenadas entre sí), cree que la partida va por otro sitio.
-     * Manda el número del nombre («Sesión 3»), como al cargar la campaña.
-     */
-    const updated = ordenarChatsCronologicamente([...nuevas, ...actuales]);
-    setCurrentChats(updated);
-    saveLocalChats(pid, updated);
-    /*
-     * 📅 Y la fecha de la campaña, de la última cabecera 📍 del capítulo en
-     * curso. Sin esto, una partida importada seguía en el 1 de Martillo por
-     * defecto aunque el chat dijera «14 de Marpenoth de 1486»: calendario,
-     * diario y cabecera partían de una fecha que no era.
-     */
-    const enCurso = updated[updated.length - 1];
-    let fechaImportada: { fecha: NonNullable<Project['currentDate']>; lugar?: string; texto: string } | null = null;
-    if (enCurso && nuevas.some(c => c.id === enCurso.id)) {
-      const proyecto = projectsRef.current.find(pr => pr.id === pid);
-      const cal = calendarioValido(proyecto?.calendar) ? proyecto!.calendar! : CALENDARIO_HARPTOS;
-      const huds = enCurso.messages
-        .filter(m => m.role === 'model')
-        .map(m => leerFechaDeHud(m.content))
-        .filter((h): h is NonNullable<ReturnType<typeof leerFechaDeHud>> => Boolean(h?.fechaTexto));
-      const ultimo = huds[huds.length - 1];
-      // El año puede faltar en la última («14 de Marpenoth»): se toma el último que se dijo.
-      /*
-       * Y si ninguna cabecera lo dice, se busca en el propio capítulo y luego en
-       * la Bitácora y el Cuaderno («13 de Marpenoth de 1486 DR»). Antes caía al
-       * año por defecto del proyecto, y una partida en 1486 amanecía en 1492.
-       */
-      const docsVivos = proyecto?.memory?.documentos_vivos;
-      const anoEn = (t?: string) => (t || '').match(/\b(1\d{3})\s*(?:DR|CV)\b/)?.[1];
-      const ano =
-        [...huds].reverse().map(h => h.fechaTexto!.match(/\b(1\d{3})\b/)?.[1]).find(Boolean) ||
-        [...enCurso.messages].reverse().map(m => anoEn(m.content)).find(Boolean) ||
-        [...(docsVivos?.bitacora || [])].reverse().map(e => anoEn(`${e.capitulo} ${e.texto}`)).find(Boolean) ||
-        anoEn(docsVivos?.cuaderno);
-      const fecha = ultimo ? parsearFechaTexto(cal, ultimo.fechaTexto!, ano ? Number(ano) : proyecto?.currentDate?.year || 1492) : null;
-      if (fecha) {
-        const minuto = extraerMinutoDeTexto(ultimo!.momento);
-        fechaImportada = {
-          fecha: { ...fecha, ...(minuto !== null ? { minute: minuto } : {}) },
-          lugar: ultimo!.lugar,
-          texto: `${ultimo!.fechaTexto}${ultimo!.momento ? `, ${ultimo!.momento}` : ''}`
-        };
-      }
-    }
-
-    await handleUpdateProjectField(p => {
-      const docs = p.memory?.documentos_vivos;
-      const volcadoHasta = { ...(docs?.volcadoHasta || {}) };
-      for (const c of nuevas) volcadoHasta[c.id] = c.messages.length;
-      return {
-        ...(fechaImportada
-          ? { currentDate: fechaImportada.fecha, ...(calendarioValido(p.calendar) ? {} : { calendar: CALENDARIO_HARPTOS }) }
-          : {}),
-        memory: {
-          ...(p.memory as any),
-          ...(docs ? { documentos_vivos: { ...docs, volcadoHasta } } : {}),
-          ...(fechaImportada?.lugar ? { current_status: fechaImportada.lugar } : {})
-        }
-      };
-    });
-    logInfo('memory_sync', 'Sesiones importadas', `${nuevas.length} capítulo(s): ${nuevas.map(c => c.name).join(' · ')}`);
-    setAlertConfig({
-      isOpen: true,
-      title: '📥 Sesiones importadas',
-      message:
-        `Han entrado ${nuevas.length} ${nuevas.length === 1 ? 'capítulo' : 'capítulos'}, delante de los que ya tenías:\n\n` +
-        nuevas.map(c => `📖 ${c.name} (${c.messages.length} mensajes)`).join('\n') +
-        (fechaImportada ? `\n\n📅 La campaña se pone en ${fechaImportada.texto}${fechaImportada.lugar ? ` · 📍 ${fechaImportada.lugar}` : ''} (de la última cabecera de «${enCurso.name}»).` : '') +
-        '\n\nLos tienes en la barra lateral, listos para releer en formato novela. No se vuelcan a los documentos: su estado ya llega por el Cuaderno y la Bitácora.'
-    });
   };
 
   const handleCreateChat = () => {
@@ -3564,14 +3475,20 @@ export default function App() {
     const documentos = (currentFiles || []).filter(f => esTexto(f) && (f.content || '').trim().length > 30);
 
     if (documentos.length === 0) {
-      const seguir = window.confirm(
-        '📚 No hay ningún documento en la biblioteca.\n\n' +
-          'El Narrador va a jugar sin canon: sin tu ficha, sin compendios y sin mundo escrito, ' +
-          'así que se lo inventará todo y no habrá nada con lo que contrastarlo después.\n\n' +
-          '¿Empezamos igualmente?\n\n' +
-          'Cancela si se te había olvidado subirlos — es lo que suele pasar.'
-      );
-      return seguir;
+      return new Promise<boolean>(resolve => {
+        setConfirmConfig({
+          isOpen: true,
+          message:
+            'No hay ningún documento en la biblioteca.\n\n' +
+            'El Narrador jugará sin canon previo (sin tu ficha, compendios ni mundo escrito) e improvisará los detalles.\n\n' +
+            '¿Quieres empezar igualmente?',
+          confirmLabel: 'Empezar igualmente',
+          cancelLabel: 'Subir archivos primero',
+          danger: false,
+          onConfirm: () => resolve(true),
+          onCancel: () => resolve(false)
+        });
+      });
     }
 
     /*
@@ -6453,90 +6370,6 @@ export default function App() {
     });
   };
 
-  const handleConfirmImportCampaign = async (extracted: ExtractedCampaignResult, mode: 'new' | 'merge') => {
-    const { project: importedProject, chats: importedChats } = extracted;
-
-    if (mode === 'merge' && currentProject) {
-      // 1. Fusionar Capítulos
-      const existingChatIds = new Set(currentChats.map(c => c.id));
-      const mergedChats = [...currentChats];
-      for (const ch of importedChats) {
-        if (!existingChatIds.has(ch.id)) {
-          mergedChats.push(ch);
-        }
-      }
-
-      // 2. Fusionar PNJs respetando afinidad (ATR, VÍN, CON)
-      const existingNpcNames = new Set(currentProject.memory.npcs.map(n => n.name.toLowerCase().trim()));
-      const mergedNpcs = [...currentProject.memory.npcs];
-      for (const npc of importedProject.memory.npcs) {
-        if (!existingNpcNames.has(npc.name.toLowerCase().trim())) {
-          mergedNpcs.push(npc);
-        }
-      }
-
-      // 3. Fusionar Quests & Locations
-      const existingQuestTitles = new Set(currentProject.memory.quests.map(q => q.title.toLowerCase().trim()));
-      const mergedQuests = [...currentProject.memory.quests];
-      for (const q of importedProject.memory.quests) {
-        if (!existingQuestTitles.has(q.title.toLowerCase().trim())) {
-          mergedQuests.push(q);
-        }
-      }
-
-      const existingLocNames = new Set(currentProject.memory.locations.map(l => l.name.toLowerCase().trim()));
-      const mergedLocs = [...currentProject.memory.locations];
-      for (const loc of importedProject.memory.locations) {
-        if (!existingLocNames.has(loc.name.toLowerCase().trim())) {
-          mergedLocs.push(loc);
-        }
-      }
-
-      const updatedCurrentProject: Project = {
-        ...currentProject,
-        memory: {
-          ...currentProject.memory,
-          npcs: mergedNpcs,
-          quests: mergedQuests,
-          locations: mergedLocs,
-          story: currentProject.memory.story
-            ? `${currentProject.memory.story}\n\n[Continuación de material importado]:\n${importedProject.memory.story}`
-            : importedProject.memory.story
-        }
-      };
-
-      const updatedProjects = projects.map(p => (p.id === currentProject.id ? updatedCurrentProject : p));
-      setProjects(updatedProjects);
-      saveLocalProjects(updatedProjects);
-      saveLocalChats(currentProject.id, mergedChats);
-      setCurrentChats(mergedChats);
-
-      setAlertConfig({
-        isOpen: true,
-        title: 'Tomo Fusionado',
-        message: `Se han añadido ${importedChats.length} capítulos, ${importedProject.memory.npcs.length} PNJs y las misiones/lugares de la importación a «${currentProject.name}».`
-      });
-      return;
-    }
-
-    // Modo 'new' (Nuevo Tomo)
-    const updatedProjects = [...projects, importedProject];
-    setProjects(updatedProjects);
-    saveLocalProjects(updatedProjects);
-    saveLocalChats(importedProject.id, importedChats);
-    setCurrentPId(importedProject.id);
-    setCurrentChats(importedChats);
-    if (importedChats.length > 0) {
-      setCurrentChatId(importedChats[0].id);
-    }
-
-    setAlertConfig({
-      isOpen: true,
-      title: 'Nuevo Tomo Creado',
-      message: `¡Campaña «${importedProject.name}» importada con éxito!\nSe han estructurado ${importedChats.length} capítulos con ${extracted.summary.messagesCount} mensajes, ${importedProject.memory.npcs.length} PNJs con afinidad y ficha de personaje lista para jugar.`
-    });
-  };
-
   const currentChapterIndex = currentChats.findIndex(c => c.id === currentChatId);
 
   /*
@@ -6720,18 +6553,6 @@ export default function App() {
         </Suspense>
       )}
 
-      {isImportCampaignModalOpen && (
-        <Suspense fallback={null}>
-          <ImportCampaignModal
-            isOpen={isImportCampaignModalOpen}
-            onClose={() => setIsImportCampaignModalOpen(false)}
-            currentProject={currentProject || null}
-            onConfirmImport={handleConfirmImportCampaign}
-            onImportNativeFile={processImportFile}
-          />
-        </Suspense>
-      )}
-
       <Modals
         promptConfig={promptConfig}
         setPromptConfig={setPromptConfig}
@@ -6763,21 +6584,31 @@ export default function App() {
         {/* Sidebar Header */}
         <div className="p-3 border-b border-[var(--glass-border)] flex justify-between items-center bg-[var(--glass)] gap-2 min-w-0">
           <h1 className="font-cinzel text-base text-[var(--accent)] font-bold tracking-wider m-0 shrink-0 whitespace-nowrap">
-            GM
+            GM Studio
           </h1>
           <div className="flex items-center gap-1 shrink-0">
             <button
               onClick={handleManualSaveCampaign}
-              className={`p-1.5 rounded-lg border ${
+              className={`px-2 py-1 rounded-lg border text-[11px] font-cinzel flex items-center gap-1 cursor-pointer transition-colors ${
                 isManuallySaved
                   ? 'bg-emerald-600 text-white border-emerald-500'
                   : 'text-[var(--text-secondary)] hover:text-[var(--accent)] border-[var(--user-border)]'
               }`}
-              title="Guardar"
+              title="Guardar copia local de la campaña"
+              aria-label="Guardar campaña"
             >
               <Save className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{isManuallySaved ? 'Guardado' : 'Guardar'}</span>
             </button>
-            <Logger variant="compact" />
+            <button
+              type="button"
+              onClick={() => setIsSidebarOpen(false)}
+              className="md:hidden p-1.5 rounded-lg border border-[var(--user-border)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
+              title="Cerrar menú"
+              aria-label="Cerrar menú"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         </div>
 
@@ -6825,14 +6656,14 @@ export default function App() {
           </div>
         </div>
 
-        {/* Submenú de Campaña: Directivas, Archivos y Ajustes */}
+        {/* Submenú de Campaña: Directivas y Ajustes */}
         {currentProject && (
           <div className="p-3 border-b border-[var(--glass-border)] bg-[color-mix(in_srgb,var(--surface)_25%,transparent)]">
             <div className="text-[10px] font-cinzel font-bold text-[var(--text-secondary)] uppercase tracking-wider mb-2 flex items-center justify-between">
               <span>Campaña</span>
               <span className="text-[9px] opacity-70">Ajustes & Recursos</span>
             </div>
-            <div className="grid grid-cols-4 gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
               <button
                 onClick={() => {
                   setActiveTab('instructions');
@@ -6840,7 +6671,7 @@ export default function App() {
                     setIsSidebarOpen(false);
                   }
                 }}
-                className={`flex flex-col items-center justify-center gap-1 px-1 py-2 rounded-lg text-[11px] font-cinzel transition-all duration-200 cursor-pointer border active:scale-95 ${
+                className={`flex flex-col items-center justify-center gap-1 px-1.5 py-2 rounded-lg text-[11px] font-cinzel transition-all duration-200 cursor-pointer border active:scale-95 ${
                   activeTab === 'instructions'
                     ? 'bg-[var(--accent)] text-[var(--on-accent)] font-semibold border-transparent shadow-xs shadow-[inset_0_1px_1px_rgba(255,255,255,0.2)]'
                     : 'bg-[var(--glass)] border-[var(--user-border)] text-[var(--text-secondary)] hover:text-[var(--accent)] hover:border-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] shadow-[inset_0_1px_1px_rgba(255,255,255,0.05)]'
@@ -6853,56 +6684,23 @@ export default function App() {
 
               <button
                 onClick={() => {
-                  setActiveTab('files');
-                  if (typeof window !== 'undefined' && window.innerWidth < 768) {
-                    setIsSidebarOpen(false);
-                  }
-                }}
-                className={`flex flex-col items-center justify-center gap-1 px-1 py-2 rounded-lg text-[11px] font-cinzel transition-all duration-200 cursor-pointer border active:scale-95 ${
-                  activeTab === 'files'
-                    ? 'bg-[var(--accent)] text-[var(--on-accent)] font-semibold border-transparent shadow-xs shadow-[inset_0_1px_1px_rgba(255,255,255,0.2)]'
-                    : 'bg-[var(--glass)] border-[var(--user-border)] text-[var(--text-secondary)] hover:text-[var(--accent)] hover:border-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] shadow-[inset_0_1px_1px_rgba(255,255,255,0.05)]'
-                }`}
-                title="Archivos y mapas de campaña"
-              >
-                <Paperclip className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate text-[10px]">Archivos ({currentFiles.length})</span>
-              </button>
-
-              <button
-                onClick={() => {
                   setIsApiKeyModalOpen(true);
                   if (typeof window !== 'undefined' && window.innerWidth < 768) {
                     setIsSidebarOpen(false);
                   }
                 }}
-                className="flex flex-col items-center justify-center gap-1 px-1 py-2 rounded-lg text-[11px] font-cinzel transition-all duration-200 cursor-pointer border bg-[var(--glass)] border-[var(--user-border)] text-[var(--text-secondary)] hover:text-[var(--accent)] hover:border-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] shadow-[inset_0_1px_1px_rgba(255,255,255,0.05)] active:scale-95 relative"
+                className="flex flex-col items-center justify-center gap-1 px-1.5 py-2 rounded-lg text-[11px] font-cinzel transition-all duration-200 cursor-pointer border bg-[var(--glass)] border-[var(--user-border)] text-[var(--text-secondary)] hover:text-[var(--accent)] hover:border-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] shadow-[inset_0_1px_1px_rgba(255,255,255,0.05)] active:scale-95 relative"
                 title="Ajustes de Motor IA, Modelo, Filtros NSFW, Razonamiento y API Key"
               >
                 <Sliders className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate text-[10px]">Ajustes</span>
                 <span
-                  className={`w-1.5 h-1.5 rounded-full absolute top-1 right-1 ${
+                  className={`w-1.5 h-1.5 rounded-full absolute top-1.5 right-1.5 ${
                     hasConfiguredApiKey()
                       ? 'bg-emerald-500'
                       : 'bg-red-500'
                   }`}
                 />
-              </button>
-
-              <button
-                onClick={() => {
-                  setTraerDeClaude(true);
-                  if (typeof window !== 'undefined' && window.innerWidth < 768) {
-                    setIsSidebarOpen(false);
-                  }
-                }}
-                disabled={!currentPId}
-                className="flex flex-col items-center justify-center gap-1 px-1 py-2 rounded-lg text-[11px] font-cinzel transition-all duration-200 cursor-pointer border bg-[var(--glass)] border-[var(--user-border)] text-[var(--text-secondary)] hover:text-[var(--accent)] hover:border-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] shadow-[inset_0_1px_1px_rgba(255,255,255,0.05)] active:scale-95 disabled:opacity-40"
-                title="Traer tu partida de Claude: Cuaderno, Bitácora, memoria del proyecto y sesiones"
-              >
-                <span className="text-sm leading-none" aria-hidden>📥</span>
-                <span className="truncate text-[10px]">De Claude</span>
               </button>
             </div>
           </div>
@@ -6912,34 +6710,27 @@ export default function App() {
         <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-1.5">
           <div className="flex justify-between items-center text-xs font-cinzel font-bold text-[var(--text-secondary)] px-1 mb-1">
             <span>CAPÍTULOS ({currentChats.length})</span>
-            <button
-              onClick={() => setImportandoSesiones(true)}
-              disabled={!currentPId}
-              title="Importar sesiones: tus chats de Claude en .md (o la exportación de datos) como capítulos."
-              aria-label="Importar sesiones"
-              className="min-h-[36px] min-w-[36px] rounded-lg border border-[var(--glass-border)] hover:text-[var(--accent)] hover:border-[var(--accent)] disabled:opacity-40 cursor-pointer flex items-center justify-center ml-auto mr-1.5 text-base leading-none"
-            >
-              📥
-            </button>
-            {currentChat && hayDocumentosVivos(currentProject?.memory) && (
+            <div className="flex items-center gap-1.5">
+              {currentChat && hayDocumentosVivos(currentProject?.memory) && (
+                <button
+                  onClick={() => void volcarDocumentos(currentChat, 'manual')}
+                  className="min-h-[36px] min-w-[36px] rounded-lg border border-[var(--glass-border)] hover:text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer flex items-center justify-center"
+                  title="Volcar ahora: pone al día el Cuaderno del GM, la Ficha viva y la Bitácora con lo jugado en este capítulo, sin cerrarlo."
+                  aria-label="Volcar ahora"
+                >
+                  <BookCheck className="w-4 h-4" />
+                </button>
+              )}
               <button
-                onClick={() => void volcarDocumentos(currentChat, 'manual')}
-                className="min-h-[36px] min-w-[36px] rounded-lg border border-[var(--glass-border)] hover:text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer flex items-center justify-center mr-1.5"
-                title="Volcar ahora: pone al día el Cuaderno del GM, la Ficha viva y la Bitácora con lo jugado en este capítulo, sin cerrarlo."
-                aria-label="Volcar ahora"
+                onClick={handleCreateChat}
+                disabled={!currentPId}
+                title="Nuevo capítulo: cierra el actual y abre otro."
+                aria-label="Nuevo capítulo"
+                className="min-h-[36px] min-w-[36px] rounded-lg border border-[var(--glass-border)] hover:text-[var(--accent)] hover:border-[var(--accent)] disabled:opacity-40 cursor-pointer flex items-center justify-center"
               >
-                <Save className="w-4 h-4" />
+                <Plus className="w-4 h-4" />
               </button>
-            )}
-            <button
-              onClick={handleCreateChat}
-              disabled={!currentPId}
-              title="Nuevo capítulo: cierra el actual y abre otro."
-              aria-label="Nuevo capítulo"
-              className="min-h-[36px] min-w-[36px] rounded-lg border border-[var(--glass-border)] hover:text-[var(--accent)] hover:border-[var(--accent)] disabled:opacity-40 cursor-pointer flex items-center justify-center"
-            >
-              <Plus className="w-4 h-4" />
-            </button>
+            </div>
           </div>
 
           {currentChats.map((c, idx) => {
@@ -7095,32 +6886,17 @@ export default function App() {
           dados: no se podía ni teclear hasta cerrarlo. Ahora va en el flujo,
           debajo de la barra: empuja la escena hacia abajo en vez de taparla.
         */}
-        {traerDeClaude && (
-          <Suspense fallback={null}>
-            <TraerDeClaudeModal
-              isOpen={traerDeClaude}
-              onClose={() => setTraerDeClaude(false)}
-              docs={currentProject?.memory?.documentos_vivos}
-              onImportarDocumentos={importarDocumentosDeClaude}
-              onImportarSesiones={importarSesiones}
-            />
-          </Suspense>
-        )}
-        {importandoSesiones && (
-          <Suspense fallback={null}>
-            <ImportarSesionesModal
-              isOpen={importandoSesiones}
-              onClose={() => setImportandoSesiones(false)}
-              onImportar={importarSesiones}
-            />
-          </Suspense>
-        )}
         {storageWarning && (
           <div className="shrink-0 border-b border-amber-300 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/40 text-amber-950 dark:text-amber-100 px-3 py-2 flex items-start gap-2.5 text-xs font-lora">
             <TriangleAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-400" />
             <span className="flex-1">{storageWarning}</span>
             <button
-              onClick={() => setStorageWarning(null)}
+              onClick={() => {
+                try {
+                  localStorage.setItem('gmstudio_storage_warning_dismissed', '1');
+                } catch {}
+                setStorageWarning(null);
+              }}
               className="shrink-0 min-w-[32px] min-h-[32px] flex items-center justify-center text-amber-800 hover:text-amber-950 dark:text-amber-300 dark:hover:text-amber-100 cursor-pointer"
               title="Entendido"
               aria-label="Entendido"
@@ -7136,6 +6912,7 @@ export default function App() {
               onClick={() => setIsSidebarOpen(!isSidebarOpen)}
               className="p-1.5 rounded hover:bg-[var(--glass)] text-[var(--accent)] font-cinzel text-lg transition-colors cursor-pointer shrink-0"
               title="Mostrar/Ocultar Menú"
+              aria-label="Mostrar/Ocultar Menú"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -7149,7 +6926,7 @@ export default function App() {
             {[
               { id: 'chat', label: 'Crónica', icon: Swords },
               { id: 'memory', label: 'Memoria', icon: ScrollText },
-              { id: 'files', label: 'Archivos', icon: Paperclip }
+              { id: 'files', label: `Archivos (${currentFiles.length})`, icon: Paperclip }
             ].map(tab => {
               const TabIcon = tab.icon;
               const isCurrentActive =
@@ -7168,7 +6945,7 @@ export default function App() {
                   }`}
                 >
                   <TabIcon className="w-4 h-4 shrink-0" />
-                  {isCurrentActive && <span className="hidden sm:inline">{tab.label}</span>}
+                  <span className={isCurrentActive ? 'hidden sm:inline' : 'hidden lg:inline'}>{tab.label}</span>
                   {tab.id === 'chat' && tieneNovedadMesa && activeTab !== 'mesa' && (
                     <span className="relative flex h-2 w-2 ml-0.5" title="Nuevo comentario del Director en la Mesa">
                       <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
@@ -7195,7 +6972,8 @@ export default function App() {
             >
               <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
               <span className="truncate font-semibold text-[11px] sm:text-xs hidden sm:inline">
-                {AVAILABLE_MODELS.find(m => m.id === currentActiveModel)?.name || currentActiveModel}
+                {AVAILABLE_MODELS.find(m => m.id === currentActiveModel)?.name ||
+                  (esModeloLocal(currentActiveModel) ? nombreModeloLocal(currentActiveModel) : currentActiveModel)}
               </span>
             </button>
           </div>
@@ -7206,9 +6984,6 @@ export default function App() {
           {activeTab === 'chat' && (
             <ChatView
               chat={currentChat}
-              onTraerDeClaude={
-                currentChats.every(c => !(c.messages || []).length) ? () => setTraerDeClaude(true) : undefined
-              }
               anteriormente={
                 hayDocumentosVivos(currentProject?.memory) && currentChapterIndex >= 0
                   ? entradaAnteriorA(

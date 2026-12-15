@@ -21,8 +21,6 @@ import {
   setStoredAutoVincular,
   getStoredAutoBackgroundTasks,
   setStoredAutoBackgroundTasks,
-  getStoredBarrasAfinidad,
-  setStoredBarrasAfinidad,
   getStoredBackgroundModel,
   setStoredBackgroundModel,
   getStoredApiKeys,
@@ -40,8 +38,18 @@ import {
   ApiKeyDiagnostic,
   HistoryWindowSetting,
   getStoredHistoryWindow,
-  setStoredHistoryWindow
+  setStoredHistoryWindow,
+  esGemini4,
+  supportsSamplingParams
 } from '../utils/geminiHelper';
+import {
+  detectarGemma4Local,
+  esModeloLocal,
+  getLocalGemmaCustomUrl,
+  leerModelosLocalesGuardados,
+  LocalGemmaModel,
+  setLocalGemmaCustomUrl
+} from '../utils/localGemma';
 import { ResumenUso, borrarUso, resumirUso } from '../utils/usageStats';
 
 import {
@@ -53,6 +61,8 @@ import {
   Loader,
   KeyRound,
   Lightbulb,
+  Monitor,
+  RefreshCw,
   Settings,
   Shield,
   ShieldAlert,
@@ -149,7 +159,6 @@ export const ApiKeyModal: React.FC<{
   const [autoNovelize, setAutoNovelize] = useState<boolean>(getStoredAutoNovelize());
   const [autoVincular, setAutoVincular] = useState<boolean>(getStoredAutoVincular());
   const [autoBackgroundTasks, setAutoBackgroundTasks] = useState<boolean>(getStoredAutoBackgroundTasks());
-  const [barrasAfinidad, _setBarrasAfinidad] = useState<boolean>(getStoredBarrasAfinidad());
   const [historyWindow, setHistoryWindow] = useState<HistoryWindowSetting>(getStoredHistoryWindow());
   const [keyRotationMode, setKeyRotationMode] = useState<KeyRotationMode>(getStoredKeyRotationMode());
   const [apiKeysList, setApiKeysList] = useState<string[]>(getStoredApiKeys());
@@ -158,14 +167,36 @@ export const ApiKeyModal: React.FC<{
   const [showBatchBox, setShowBatchBox] = useState(false);
   const [batchRawText, setBatchRawText] = useState('');
   const [batchFeedback, setBatchFeedback] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [confirmClearKeys, setConfirmClearKeys] = useState(false);
   const keyFileInputRef = React.useRef<HTMLInputElement>(null);
   const [keyDiagnostics, setKeyDiagnostics] = useState<Record<string, ApiKeyDiagnostic>>({});
   const [isTestingKeys, setIsTestingKeys] = useState(false);
   const [testingSingleKey, setTestingSingleKey] = useState<string | null>(null);
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [localModels, setLocalModels] = useState<LocalGemmaModel[]>(() => leerModelosLocalesGuardados());
+  const [localServers, setLocalServers] = useState<string[]>([]);
+  const [isScanningLocal, setIsScanningLocal] = useState(false);
+  const [hasScannedLocal, setHasScannedLocal] = useState(false);
+  const [localUrlInput, setLocalUrlInput] = useState<string>(() => getLocalGemmaCustomUrl());
+  const [showLocalUrlConfig, setShowLocalUrlConfig] = useState(false);
   const [activeSettingsTab, setActiveSettingsTab] = useState<'model' | 'sync' | 'safety' | 'thinking' | 'key'>(
     'model'
   );
+
+  const handleScanLocalGemma = async (customUrl?: string) => {
+    setIsScanningLocal(true);
+    try {
+      if (customUrl !== undefined) {
+        setLocalGemmaCustomUrl(customUrl);
+      }
+      const res = await detectarGemma4Local(customUrl !== undefined ? customUrl : localUrlInput);
+      setLocalModels(res.modelos);
+      setLocalServers(res.servidoresActivos);
+      setHasScannedLocal(true);
+    } finally {
+      setIsScanningLocal(false);
+    }
+  };
 
   const parseKeysFromRawText = (rawText: string): string[] => {
     if (!rawText) return [];
@@ -369,6 +400,8 @@ export const ApiKeyModal: React.FC<{
       setAutoBackgroundTasks(getStoredAutoBackgroundTasks());
       setHistoryWindow(getStoredHistoryWindow());
       setUso(resumirUso());
+      setLocalUrlInput(getLocalGemmaCustomUrl());
+      void handleScanLocalGemma();
     }
   }, [isOpen, currentKey, currentModel]);
 
@@ -394,8 +427,8 @@ export const ApiKeyModal: React.FC<{
     setStoredAutoNovelize(autoNovelize);
     setStoredAutoVincular(autoVincular);
     setStoredAutoBackgroundTasks(autoBackgroundTasks);
-    setStoredBarrasAfinidad(barrasAfinidad);
     setStoredHistoryWindow(historyWindow);
+    setConfirmClearKeys(false);
     setSavedSuccess(true);
     setTimeout(() => {
       setSavedSuccess(false);
@@ -488,7 +521,7 @@ export const ApiKeyModal: React.FC<{
               <div className="bg-emerald-50/90 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-700 p-2.5 rounded-lg flex items-center gap-2 text-emerald-950 dark:text-emerald-200">
                 <Shield className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <span>
-                  <strong>Modelos de Alto Rendimiento:</strong> Compatibles con tu clave de Google AI Studio (tanto capa estándar como cuentas Pro con alta capacidad de cuota y sin límites).
+                  <strong>Motor exclusivo Gemma 4:</strong> Usa Gemma 4 por API de Google AI Studio o directamente en tu PC si tienes <strong>Gemma 4</strong> (como <code>gemma4:12b</code>) instalado en Ollama o LM Studio.
                 </span>
               </div>
 
@@ -497,8 +530,17 @@ export const ApiKeyModal: React.FC<{
               </label>
 
               <div className="flex flex-col gap-2 max-h-84 md:max-h-96 overflow-y-auto pr-1">
-                {AVAILABLE_MODELS.map(m => {
+                {[
+                  ...AVAILABLE_MODELS,
+                  ...localModels.map(lm => ({
+                    id: lm.id,
+                    name: lm.name,
+                    badge: `Local · ${lm.sizeLabel || (lm.backend === 'ollama' ? 'Ollama' : 'PC')}`,
+                    desc: `Detectado en tu PC (${lm.rawName} en ${lm.endpoint}). Funciona en local sin clave API ni límites de cuota.`
+                  }))
+                ].map(m => {
                   const isSelected = selectedModel === m.id;
+                  const isLocal = esModeloLocal(m.id);
                   return (
                     <div
                       key={m.id}
@@ -509,7 +551,7 @@ export const ApiKeyModal: React.FC<{
                           : 'border-[var(--glass-border)] bg-[color-mix(in_srgb,var(--surface)_50%,transparent)] hover:bg-[color-mix(in_srgb,var(--surface)_80%,transparent)]'
                       }`}
                     >
-                      <div className="flex justify-between items-center mb-1">
+                      <div className="flex justify-between items-center mb-1 gap-2">
                         <span className="font-cinzel font-bold text-xs md:text-sm text-[var(--accent)] flex items-center gap-2">
                           <input
                             type="radio"
@@ -518,16 +560,23 @@ export const ApiKeyModal: React.FC<{
                             onChange={() => setSelectedModel(m.id)}
                             className="accent-[var(--accent)]"
                           />
+                          {isLocal && <Monitor className="w-3.5 h-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />}
                           {m.name}
                         </span>
-                        <span className="text-[10px] font-cinzel font-semibold px-2 py-0.5 rounded-full bg-[var(--accent)] text-[var(--on-accent)]">
+                        <span
+                          className={`text-[10px] font-cinzel font-semibold px-2 py-0.5 rounded-full shrink-0 ${
+                            isLocal
+                              ? 'bg-emerald-700 text-white dark:bg-emerald-600'
+                              : 'bg-[var(--accent)] text-[var(--on-accent)]'
+                          }`}
+                        >
                           {m.badge}
                         </span>
                       </div>
                       <p className="text-xs text-[var(--text-secondary)] pl-5 m-0 leading-relaxed">
                         {m.desc}
                       </p>
-                      {(() => {
+                      {!isLocal && (() => {
                         const u = usoDe(m.id);
                         if (!u) return null;
                         return (
@@ -554,6 +603,67 @@ export const ApiKeyModal: React.FC<{
                     </div>
                   );
                 })}
+              </div>
+
+              {/* Detector de Gemma 4 instalado en el PC (Ollama / LM Studio) */}
+              <div className="p-3 rounded-lg border border-[var(--glass-border)] bg-[var(--glass)] space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-cinzel font-bold text-xs text-[var(--text-primary)]">
+                    <Monitor className="w-3.5 h-3.5 text-[var(--accent)]" />
+                    <span>Gemma 4 en este PC (Local · incluye 12B)</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowLocalUrlConfig(v => !v)}
+                      className="text-[10px] font-cinzel text-[var(--text-secondary)] hover:text-[var(--accent)] underline cursor-pointer"
+                    >
+                      {showLocalUrlConfig ? 'Ocultar URL' : 'URL personalizada'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isScanningLocal}
+                      onClick={() => handleScanLocalGemma(localUrlInput)}
+                      className="px-2.5 py-1 rounded-md border border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--on-accent)] font-cinzel font-bold text-[10px] flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${isScanningLocal ? 'animate-spin' : ''}`} />
+                      {isScanningLocal ? 'Buscando...' : 'Detectar en PC'}
+                    </button>
+                  </div>
+                </div>
+
+                {localModels.length > 0 ? (
+                  <p className="text-[11px] text-emerald-800 dark:text-emerald-300 m-0 leading-relaxed">
+                    ✓ Detectado{localModels.length > 1 ? 's' : ''}: <strong>{localModels.map(m => m.rawName).join(', ')}</strong>. Ya aparece{localModels.length > 1 ? 'n' : ''} arriba listo{localModels.length > 1 ? 's' : ''} para seleccionar sin API key.
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-[var(--text-secondary)] m-0 leading-relaxed">
+                    {hasScannedLocal
+                      ? localServers.length > 0
+                        ? `Servidor local activo (${localServers.join(', ')}), pero sin ningún modelo Gemma 4 descargado (ej. ollama pull gemma4:12b).`
+                        : 'No se ha detectado ningún Gemma 4 local en localhost:11434 (Ollama) ni localhost:1234 (LM Studio). Si usas Ollama desde navegador, asegúrate de tener Ollama abierto con OLLAMA_ORIGINS=*.'
+                      : 'Escanea automáticamente Ollama (11434) y LM Studio (1234) para reconocer gemma4:12b u otras variantes locales.'}
+                  </p>
+                )}
+
+                {showLocalUrlConfig && (
+                  <div className="flex items-center gap-2 pt-1">
+                    <input
+                      type="text"
+                      value={localUrlInput}
+                      onChange={e => setLocalUrlInput(e.target.value)}
+                      placeholder="http://localhost:11434 (o http://127.0.0.1:1234)"
+                      className="flex-1 px-2.5 py-1.5 rounded border border-[var(--glass-border)] bg-[var(--bg-color)] text-[var(--text-primary)] font-mono text-[11px] outline-none focus:border-[var(--accent)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleScanLocalGemma(localUrlInput)}
+                      className="px-2.5 py-1.5 rounded bg-[var(--accent)] text-[var(--on-accent)] font-cinzel font-bold text-[10px] cursor-pointer"
+                    >
+                      Probar
+                    </button>
+                  </div>
+                )}
               </div>
 
               {uso.length > 0 && (
@@ -627,32 +737,23 @@ export const ApiKeyModal: React.FC<{
               {/* Modelo de Segundo Plano (Background Model) */}
               <div className="pt-3 border-t border-[var(--glass-border)] space-y-2">
                 <label className="font-cinzel font-bold text-[var(--text-primary)] block">
-                  Modelo para Tareas Auxiliares (Resúmenes y Memoria Persistente):
+                  Modelo de Respaldo y Tareas Auxiliares (Memoria y Chat con el GM):
                 </label>
                 <p className="text-[11px] text-[var(--text-secondary)] m-0 leading-relaxed">
-                  Utilizado para la sincronización de memoria persistente, resúmenes de sesión, extracción de fichas,
-                  la prosa novelada y la crónica que se consolida al cerrar capítulo.
-                </p>
-                {/*
-                  El cupo diario, escrito al lado de cada opción.
-
-                  Elegir aquí un modelo de narración parece inofensivo y no lo
-                  es: la prosa novelada se genera después de CADA turno, así que
-                  con un modelo de veinte peticiones al día se gasta una por
-                  mensaje escrito. Con el mismo modelo arriba y aquí, los veinte
-                  turnos diarios se quedan en diez. Eso no se deduce mirando una
-                  lista de nombres, así que se dice.
-                */}
-                <p className="text-[11px] m-0 leading-relaxed rounded-lg border border-amber-700/50 bg-amber-500/15 text-amber-950 dark:text-amber-100 px-2.5 py-2">
-                  <strong>Estas tareas gastan cupo diario igual que un turno de partida.</strong> La prosa novelada se
-                  genera tras cada mensaje, así que un modelo de 20 peticiones al día se agota a la misma velocidad a la
-                  que juegas. Flash Lite tiene 500 al día: por eso es el que viene puesto.
+                  Usado para actualizar los 3 documentos de Memoria (Cuaderno del GM, Ficha viva y Bitácora) al cerrar capítulo, responder en «Habla con el GM» y servir de respaldo rápido.
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {AUXILIARY_BACKGROUND_MODELS.map(bgm => {
+                  {[
+                    ...AUXILIARY_BACKGROUND_MODELS,
+                    ...localModels.map(lm => ({
+                      id: lm.id,
+                      name: lm.name,
+                      desc: `Gemma 4 local detectado en tu PC (${lm.rawName}). Sin gasto de cuota API.`
+                    }))
+                  ].map(bgm => {
                     const isBgSelected = selectedBackgroundModel === bgm.id;
+                    const isLocal = esModeloLocal(bgm.id);
                     const cupo = limitesGratuitos(bgm.id);
-                    const cupoJusto = cupo.rpd < 100;
                     return (
                       <div
                         key={bgm.id}
@@ -672,24 +773,12 @@ export const ApiKeyModal: React.FC<{
                             className="accent-[var(--accent)]"
                           />
                           {bgm.name}
-                          <span
-                            className={`ml-auto shrink-0 font-mono text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                              cupoJusto
-                                ? 'bg-amber-500/20 text-amber-950 dark:text-amber-100 border border-amber-700/50'
-                                : 'bg-emerald-500/15 text-emerald-900 dark:text-emerald-200 border border-emerald-700/40'
-                            }`}
-                            title={`Capa gratuita: ${cupo.rpd} peticiones al día por clave con este modelo`}
-                          >
-                            {cupo.rpd}/día
+                          <span className="ml-auto shrink-0 font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-900 dark:text-emerald-200 border border-emerald-700/40">
+                            {isLocal ? 'Local (PC)' : `${cupo.rpd.toLocaleString('es-ES')}/día`}
                           </span>
                         </div>
                         <p className="text-[10px] text-[var(--text-secondary)] pl-4 m-0 mt-0.5">
                           {bgm.desc}
-                          {cupoJusto && (
-                            <span className="block mt-0.5 text-amber-800 dark:text-amber-300 font-semibold">
-                              Ojo: cada resumen, novelización o cierre de capítulo te quitará un turno de partida.
-                            </span>
-                          )}
                         </p>
                       </div>
                     );
@@ -709,7 +798,7 @@ export const ApiKeyModal: React.FC<{
                       Respaldo Automático ante Saturación (Auto-Failover)
                     </label>
                     <p className="text-[11px] text-[var(--text-secondary)] m-0 leading-relaxed">
-                      Si los servidores de Google dan error de saturación o límite de tasa (429/503), conmuta instantáneamente al siguiente modelo de respaldo para que la partida nunca se corte.
+                      Si los servidores de Google dan error de saturación o límite de tasa (429/503), conmuta instantáneamente al siguiente modelo de respaldo (incluyendo <strong>Gemma 4 26B A4B</strong>) para que la partida nunca se corte.
                     </p>
                   </div>
                   <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-0.5">
@@ -857,9 +946,8 @@ export const ApiKeyModal: React.FC<{
               </div>
 
               <div className="text-[11px] text-[var(--text-secondary)] bg-[var(--glass)] p-2.5 rounded border border-[var(--glass-border)]">
-                ℹ️ Esta configuración se aplica a todas las categorías: <em>Hate Speech</em>,{' '}
-                <em>Sexually Explicit</em>, <em>Dangerous Content</em>, <em>Harassment</em> y{' '}
-                <em>Civic Integrity</em>.
+                ℹ️ Esta configuración se aplica a las cuatro categorías activas de Gemini: <em>Hate Speech</em>,{' '}
+                <em>Sexually Explicit</em>, <em>Dangerous Content</em> y <em>Harassment</em>.
               </div>
             </div>
           )}
@@ -869,35 +957,39 @@ export const ApiKeyModal: React.FC<{
             <div className="space-y-4">
               {/* Thinking Level Section */}
               <div className="space-y-2">
-                <label className="font-cinzel font-bold text-[var(--text-primary)] block">
+                <label className="font-cinzel font-bold text-[var(--text-primary)] flex items-center gap-1.5">
                   <Brain className="w-3.5 h-3.5" /> Nivel de Pensamiento / Razonamiento (Thinking Level):
                 </label>
                 <p className="text-[11px] text-[var(--text-secondary)] m-0">
-                  Controla la profundidad deductiva del modelo (especialmente para Gemini 3.7 Flash y Gemini
-                  2.5 Pro) para planificar tácticas de PNJs, deducir misterios y mantener la coherencia
-                  cronológica de la campaña.
+                  Controla la profundidad deductiva en los modelos Gemini 4 y Gemini 3 para planificar tácticas de PNJs,
+                  deducir misterios y mantener la coherencia cronológica de la campaña.
                 </p>
 
                 {[
                   {
-                    id: 'MINIMAL',
-                    title: '⚡ Sin Pensamiento / Instantáneo (MINIMAL - 0 tokens)',
-                    desc: 'Desactiva el razonamiento previo para obtener la mínima latencia y arranque inmediato de respuesta.'
+                    id: 'LOW',
+                    title: '⚡ Razonamiento Rápido (LOW) · Recomendado Ágil',
+                    desc: 'Latencia mínima y arranque muy rápido en diálogos y combates. Compatible con Gemini 4 y Flash Lite.'
                   },
                   {
-                    id: 'LOW',
-                    title: '⚡ Pensamiento Rápido (LOW - 1024 tokens) · Recomendado Ágil',
-                    desc: 'Razonamiento ligero para agilizar combates y mantener diálogos dinámicos con arranque casi inmediato (<1s).'
+                    id: 'MEDIUM',
+                    title: 'Equilibrado (MEDIUM)',
+                    desc: 'Buen balance entre profundidad narrativa, memoria de detalles y velocidad de respuesta.'
                   },
                   {
                     id: 'HIGH',
-                    title: 'Pensamiento Profundo (HIGH - 4096 tokens)',
-                    desc: 'Máxima introspección y análisis exhaustivo de lore, tácticas de combate y consecuencias antes de escribir.'
+                    title: 'Pensamiento Profundo (HIGH)',
+                    desc: 'Análisis exhaustivo de lore, intriga, tácticas de combate y consecuencias antes de escribir.'
+                  },
+                  {
+                    id: 'XHIGH',
+                    title: 'Razonamiento Máximo (XHIGH · Gemini 4 Hydrogen / Neon)',
+                    desc: 'Máxima profundidad para escenas complejas con múltiples documentos; en otros modelos ajusta automáticamente a HIGH.'
                   },
                   {
                     id: 'AUTO',
                     title: 'Automático (Dinámico)',
-                    desc: 'El modelo decide automáticamente la cantidad de razonamiento según la complejidad.'
+                    desc: 'El modelo decide automáticamente la cantidad de razonamiento según la complejidad del turno.'
                   }
                 ].map(th => {
                   const isSelected = thinkingLevel === th.id;
@@ -929,10 +1021,21 @@ export const ApiKeyModal: React.FC<{
                 })}
               </div>
 
+              {esGemini4(selectedModel) && (
+                <div className="text-[11px] text-[var(--text-secondary)] bg-[var(--glass)] p-2.5 rounded-lg border border-[var(--glass-border)]">
+                  ℹ️ <strong>{selectedModel}</strong> gestiona automáticamente temperatura y Top-P; los deslizadores de
+                  abajo solo se envían cuando usas modelos compatibles como Flash Lite.
+                </div>
+              )}
+
               {/* Temperature / Creativity Section */}
-              <div className="pt-3 border-t border-[var(--glass-border)] space-y-2">
+              <div
+                className={`pt-3 border-t border-[var(--glass-border)] space-y-2 ${
+                  !supportsSamplingParams(selectedModel) ? 'opacity-55' : ''
+                }`}
+              >
                 <div className="flex justify-between items-center">
-                  <label className="font-cinzel font-bold text-[var(--text-primary)]">
+                  <label className="font-cinzel font-bold text-[var(--text-primary)] flex items-center gap-1.5">
                     <Dices className="w-3.5 h-3.5" /> Temperatura / Creatividad Narrativa:
                   </label>
                   <span className="font-mono font-bold text-xs px-2 py-0.5 rounded bg-[var(--accent)] text-[var(--on-accent)]">
@@ -944,9 +1047,10 @@ export const ApiKeyModal: React.FC<{
                   min="0.2"
                   max="1.5"
                   step="0.05"
+                  disabled={!supportsSamplingParams(selectedModel)}
                   value={temperature}
                   onChange={e => setTemperature(parseFloat(e.target.value))}
-                  className="w-full accent-[var(--accent)] cursor-pointer"
+                  className="w-full accent-[var(--accent)] cursor-pointer disabled:cursor-not-allowed"
                 />
                 <div className="flex justify-between text-[10px] text-[var(--text-secondary)] font-cinzel">
                   <span>0.2 (Rígido/Técnico)</span>
@@ -959,9 +1063,13 @@ export const ApiKeyModal: React.FC<{
               </div>
 
               {/* Top-P Section */}
-              <div className="pt-3 border-t border-[var(--glass-border)] space-y-2">
+              <div
+                className={`pt-3 border-t border-[var(--glass-border)] space-y-2 ${
+                  !supportsSamplingParams(selectedModel) ? 'opacity-55' : ''
+                }`}
+              >
                 <div className="flex justify-between items-center">
-                  <label className="font-cinzel font-bold text-[var(--text-primary)]">
+                  <label className="font-cinzel font-bold text-[var(--text-primary)] flex items-center gap-1.5">
                     <Zap className="w-3.5 h-3.5" /> Top-P (Nucleus Sampling):
                   </label>
                   <span className="font-mono font-bold text-xs px-2 py-0.5 rounded bg-[var(--accent)] text-[var(--on-accent)]">
@@ -973,9 +1081,10 @@ export const ApiKeyModal: React.FC<{
                   min="0.1"
                   max="1.0"
                   step="0.05"
+                  disabled={!supportsSamplingParams(selectedModel)}
                   value={topP}
                   onChange={e => setTopP(parseFloat(e.target.value))}
-                  className="w-full accent-[var(--accent)] cursor-pointer"
+                  className="w-full accent-[var(--accent)] cursor-pointer disabled:cursor-not-allowed"
                 />
                 <div className="flex justify-between text-[10px] text-[var(--text-secondary)] font-cinzel">
                   <span>0.1 (Vocabulario Estrecho)</span>
@@ -1138,21 +1247,39 @@ export const ApiKeyModal: React.FC<{
                         <Download className="w-3.5 h-3.5" /> Exportar
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (window.confirm('¿Seguro que deseas vaciar todas las claves de API del pool?')) {
-                            setApiKeysList([]);
-                            setKeyInput('');
-                            setKeyDiagnostics({});
-                            setBatchFeedback({ text: 'Pool de claves vaciado.', isError: false });
-                          }
-                        }}
-                        className="px-2 py-1.5 text-stone-400 hover:text-red-500 rounded font-cinzel text-xs flex items-center gap-1 transition-all cursor-pointer ml-auto"
-                        title="Vaciar todo el pool"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" /> Vaciar
-                      </button>
+                      {confirmClearKeys ? (
+                        <div className="flex items-center gap-1 ml-auto">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setApiKeysList([]);
+                              setKeyInput('');
+                              setKeyDiagnostics({});
+                              setConfirmClearKeys(false);
+                              setBatchFeedback({ text: 'Pool de claves vaciado.', isError: false });
+                            }}
+                            className="px-2 py-1 bg-red-600 hover:bg-red-700 text-white rounded font-cinzel font-bold text-[11px] cursor-pointer"
+                          >
+                            Confirmar vaciado
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmClearKeys(false)}
+                            className="px-2 py-1 border border-[var(--user-border)] text-[var(--text-secondary)] rounded font-cinzel text-[11px] cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearKeys(true)}
+                          className="px-2 py-1.5 text-stone-400 hover:text-red-500 rounded font-cinzel text-xs flex items-center gap-1 transition-all cursor-pointer ml-auto"
+                          title="Vaciar todo el pool"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" /> Vaciar
+                        </button>
+                      )}
                     </>
                   )}
                 </div>

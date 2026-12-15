@@ -15,6 +15,7 @@ type Bloque =
   | { tipo: 'entrada'; nombre?: string; texto: string; clase?: string }
   | { tipo: 'grupo'; titulo: string; lineas: string[] }
   | { tipo: 'parrafo'; texto: string }
+  | { tipo: 'tabla'; cabeceras: string[]; filas: string[][] }
   | { tipo: 'pnj'; nombre: string; texto: string; ejes: string; historial: string[] };
 
 /*
@@ -22,9 +23,13 @@ type Bloque =
  * se queda con una vela: el cuaderno es cosa del Director.
  */
 const EMOJIS: [RegExp, string][] = [
-  [/estado general|ahora/i, '🧭'],
-  [/reloj/i, '⏳'],
-  [/verdad oculta|tramas?/i, '🎭'],
+  [/d[oó]nde y cu[aá]ndo|estado general|ahora/i, '📍'],
+  [/reloj|facciones.*semillas/i, '⏳'],
+  [/reparto|verdad oculta|tramas?/i, '🎭'],
+  [/qui[eé]n sabe qu[eé]/i, '👁️'],
+  [/decisiones fijas/i, '⚖️'],
+  [/contadores/i, '🔢'],
+  [/objetivos|pendientes/i, '🎯'],
   [/actores|facciones/i, '♟️'],
   [/fuera de c[aá]mara|bambalinas/i, '🕯️'],
   [/lugares/i, '🗺️'],
@@ -33,7 +38,7 @@ const EMOJIS: [RegExp, string][] = [
   [/v[ií]nculo|relaciones/i, '💞'],
   [/secreto/i, '🔒'],
   [/hilo/i, '🧵'],
-  [/estado del pj|nivel|salud|pg\b/i, '❤️‍🩹'],
+  [/estado del pj|nivel|salud|condiciones|pg\b/i, '❤️‍🩹'],
   [/canon/i, '📜'],
   [/semilla|preparad/i, '🌱'],
   [/consecuencia/i, '⚖️'],
@@ -78,13 +83,43 @@ function partirEntrada(t: string): { nombre?: string; texto: string; clase?: str
   return { texto: t.trim() };
 }
 
-/** Las líneas de una sección, agrupadas en entradas, subsecciones y párrafos. */
+/** Las líneas de una sección, agrupadas en entradas, tablas Markdown, subsecciones y párrafos. */
 function leerBloques(lineas: string[]): Bloque[] {
   const fuera: Bloque[] = [];
   let grupo: { tipo: 'grupo'; titulo: string; lineas: string[] } | null = null;
-  for (const bruta of lineas) {
+  const partirCeldas = (fila: string) =>
+    fila
+      .trim()
+      .replace(/^\|/, '')
+      .replace(/\|$/, '')
+      .split('|')
+      .map(c => c.trim());
+
+  for (let i = 0; i < lineas.length; i++) {
+    const bruta = lineas[i];
     const l = bruta.trimEnd();
-    if (!l.trim()) continue;
+    const t = l.trim();
+    if (!t) continue;
+
+    // Tabla Markdown (`| col1 | col2 |` seguido de `|---|---|`)
+    if (
+      /^\|.+\|$/.test(t) &&
+      i + 1 < lineas.length &&
+      /^\|[\s:-]+(?:\|[\s:-]+)+\|$/.test(lineas[i + 1].trim())
+    ) {
+      grupo = null;
+      const cabeceras = partirCeldas(t);
+      const filas: string[][] = [];
+      i += 2;
+      while (i < lineas.length && /^\|.+\|$/.test(lineas[i].trim())) {
+        filas.push(partirCeldas(lineas[i]));
+        i++;
+      }
+      i--; // el bucle principal incrementará i
+      fuera.push({ tipo: 'tabla', cabeceras, filas });
+      continue;
+    }
+
     const h3 = l.match(/^#{3,}\s+(.+)$/);
     if (h3) {
       grupo = { tipo: 'grupo', titulo: h3[1].replace(/^TRAMA\s*:\s*/i, '').trim(), lineas: [] };
@@ -100,7 +135,7 @@ function leerBloques(lineas: string[]): Bloque[] {
       if (esVacio(vineta[1])) continue;
       for (const trozo of partirEtiquetasSeguidas(vineta[1])) fuera.push({ tipo: 'entrada', ...partirEntrada(trozo) });
     } else if (!l.startsWith('>')) {
-      fuera.push({ tipo: 'parrafo', texto: l.trim() });
+      fuera.push({ tipo: 'parrafo', texto: t });
     }
   }
   return fuera;
@@ -328,6 +363,49 @@ function Bloques({ bloques, columnas }: { bloques: Bloque[]; columnas: boolean }
   return (
     <div className={`grid gap-2 ${columnas ? 'md:grid-cols-2' : ''}`}>
       {bloques.map((b, i) => {
+        if (b.tipo === 'tabla') {
+          return (
+            <div key={i} className={`${columnas ? 'md:col-span-2' : ''} overflow-x-auto rounded-lg border border-[var(--glass-border)] bg-[var(--surface)]`}>
+              <table className="w-full border-collapse text-left text-xs font-lora">
+                <thead>
+                  <tr className="bg-[var(--surface-soft)] border-b border-[var(--glass-border)]">
+                    {b.cabeceras.map((cab, ci) => (
+                      <th key={ci} className="px-2.5 py-2 font-cinzel font-bold text-[11px] text-[var(--accent)] whitespace-nowrap">
+                        {cab}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--glass-border)]/60">
+                  {b.filas.length === 0 ? (
+                    <tr>
+                      <td colSpan={b.cabeceras.length} className="px-2.5 py-3 text-[11px] italic text-[var(--text-secondary)]">
+                        Sin PNJs registrados todavía.
+                      </td>
+                    </tr>
+                  ) : (
+                    b.filas.map((fila, fi) => (
+                      <tr key={fi} className="hover:bg-[var(--glass)]/50 transition-colors">
+                        {b.cabeceras.map((_, ci) => (
+                          <td
+                            key={ci}
+                            className={`px-2.5 py-2 align-top text-[var(--text-primary)] ${
+                              ci === 0 ? 'font-cinzel font-bold text-[var(--accent)] whitespace-nowrap' : ''
+                            }`}
+                          >
+                            <ReactMarkdown components={{ p: ({ children }) => <>{children}</> }}>
+                              {fila[ci] ?? '—'}
+                            </ReactMarkdown>
+                          </td>
+                        ))}
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          );
+        }
         if (b.tipo === 'parrafo') {
           return (
             <div key={i} className={columnas ? 'md:col-span-2' : ''}>

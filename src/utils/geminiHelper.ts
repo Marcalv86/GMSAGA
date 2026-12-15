@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
   Project,
   Chat,
@@ -95,6 +95,13 @@ import { logError, logWarn, logInfo } from './logger';
 import { abrirLlamada, cerrarLlamada, presionDelMinuto } from './callLog';
 import { sanitizePlayerCharacter } from './sanitizers';
 import { recuperar, consultaDelTurno, leerPuentes, leerPuentesDelMapa } from './localSearch';
+import {
+  esModeloLocal,
+  generateLocalGemma4,
+  leerModelosLocalesGuardados,
+  nombreModeloLocal,
+  streamLocalGemma4
+} from './localGemma';
 
 // In-app API key & model management (stored locally in the user's browser)
 export interface AIModelOption {
@@ -106,57 +113,52 @@ export interface AIModelOption {
 
 export const AVAILABLE_MODELS: AIModelOption[] = [
   {
-    id: 'gemini-3.8-flash',
-    name: 'Gemini 3.8 Flash',
-    badge: 'Insignia · Rápido',
-    desc: 'Último modelo Flash de Google, máxima velocidad de respuesta y excelente agilidad de rol con mínimo consumo de tokens.'
+    id: 'gemma-4-31b-it',
+    name: 'Gemma 4 31B',
+    badge: 'Por defecto · API',
+    desc: 'Modelo principal Gemma 4 (31B, 256K de contexto) vía Google AI Studio. Prosa natural y expresiva para roleplay, con control de temperatura y Top-P.'
   },
   {
-    id: 'gemini-3.7-flash',
-    name: 'Gemini 3.7 Flash',
-    badge: 'Recomendado · Híbrido y Rápido',
-    desc: 'Modelo insignia con razonamiento adaptativo, narración fluida y detección precisa de mecánicas de rol.'
+    id: 'gemma-4-26b-a4b-it',
+    name: 'Gemma 4 26B A4B',
+    badge: 'Rápido · Respaldo',
+    desc: 'Modelo MoE Gemma 4 ultrarrápido (26B / 4B activos, 256K de contexto) vía Google AI Studio para respaldos, volcados de memoria y turnos ágiles.'
   }
 ];
 
 /*
- * Los modelos abiertos ya no se ofrecen en la aplicación.
- *
- * Gemma 4 31B estuvo en la lista y no podía funcionar: en la capa gratuita
- * admite 16.000 tokens de entrada por minuto y el envío mínimo de un turno
- * —protocolos de interfaz más instrucciones del Director, que viajan siempre—
- * ronda los 35.000 con la campaña vacía y sin un solo documento. Más del doble
- * del tope antes de escribir nada, así que fallaba en el primer turno hiciera
- * lo que hiciera quien lo eligiera.
- *
- * El trato especial se conserva porque el catálogo de la clave puede seguir
- * nombrando modelos abiertos, y con ellos hay que quitar los filtros de
- * seguridad que Google rechaza. Si alguna vez vuelven a la lista, esto sigue
- * siendo lo correcto.
+ * Modelos abiertos (familia Gemma 4, tanto API como locales en PC):
+ * Se omiten `safetySettings` (Google los rechaza en los endpoints de Gemma).
  */
 export function esModeloAbierto(modelId: string): boolean {
-  return /^gemma/i.test(modelId.trim());
+  const m = (modelId || '').trim();
+  return /^gemma/i.test(m) || esModeloLocal(m);
 }
 
 export function esGemma4(modelId: string): boolean {
-  return /^gemma-4/i.test(modelId.trim());
+  const m = (modelId || '').trim();
+  return /^gemma-4/i.test(m) || esModeloLocal(m);
+}
+
+export function esGemini4(modelId: string): boolean {
+  return /^gemini-4/i.test((modelId || '').trim());
+}
+
+/**
+ * Gemma 4 admite parámetros de muestreo (`temperature`, `topP`).
+ */
+export function supportsSamplingParams(modelId: string): boolean {
+  return !esGemini4(modelId);
 }
 
 export function isModelDeprecated(modelId: string): boolean {
   if (!modelId) return true;
   const m = modelId.toLowerCase().trim();
-  return (
-    m.includes('1.5') ||
-    m.includes('2.0') ||
-    m.includes('2.5') ||
-    m === 'gemini-pro' ||
-    m === 'gemini-flash' ||
-    m.includes('thinking-exp') ||
-    m.includes('flash-thinking')
-  );
+  if (esModeloLocal(m)) return false;
+  return !/^gemma-4/i.test(m);
 }
 
-export const DEFAULT_MODEL_ID = 'gemini-3.8-flash';
+export const DEFAULT_MODEL_ID = 'gemma-4-31b-it';
 
 export interface BackgroundModelOption {
   id: string;
@@ -164,35 +166,39 @@ export interface BackgroundModelOption {
   desc: string;
 }
 
+export const BACKUP_MODEL_ID = 'gemma-4-26b-a4b-it';
+
 export const AUXILIARY_BACKGROUND_MODELS: BackgroundModelOption[] = [
   {
-    id: 'gemini-3.1-flash-lite',
-    name: 'Gemini 3.1 Flash Lite',
-    desc: 'Ultra rápido y 500 pet./día: dedicado exclusivamente a tareas auxiliares, resúmenes y actualización de documentos al cerrar sesión sin gastar la cuota de jugar.'
+    id: 'gemma-4-26b-a4b-it',
+    name: 'Gemma 4 26B A4B',
+    desc: 'Modelo MoE Gemma 4 ultrarrápido (26B / 4B activos, 256K contexto) configurado por defecto para respaldos, consultas al GM y volcado de los 3 documentos de memoria.'
+  },
+  {
+    id: 'gemma-4-31b-it',
+    name: 'Gemma 4 31B',
+    desc: 'Modelo Gemma 4 completo (31B) para volcados y consultas al GM cuando prefieras máxima precisión narrativa.'
   }
 ];
 
-export const DEFAULT_BACKGROUND_MODEL_ID = 'gemini-3.1-flash-lite';
-export const BACKGROUND_LIGHTWEIGHT_MODEL_ID = 'gemini-3.1-flash-lite';
+export const DEFAULT_BACKGROUND_MODEL_ID = 'gemma-4-26b-a4b-it';
+export const BACKGROUND_LIGHTWEIGHT_MODEL_ID = 'gemma-4-26b-a4b-it';
 
 export function sanitizeModelId(modelId: string, fallback: string = DEFAULT_MODEL_ID): string {
-  if (!modelId || isModelDeprecated(modelId)) {
+  if (!modelId) {
     return fallback;
   }
   const trimmed = modelId.trim();
+  if (esModeloLocal(trimmed)) {
+    return trimmed;
+  }
+  if (isModelDeprecated(trimmed)) {
+    return fallback;
+  }
   const validIds = [
     ...AVAILABLE_MODELS.map(m => m.id),
     ...AUXILIARY_BACKGROUND_MODELS.map(m => m.id),
-    /*
-     * Y lo que la clave admita de verdad, según el catálogo vivo.
-     *
-     * Sin esto, las listas escritas a mano eran la única verdad: un modelo que
-     * Google ofrece y que la propia aplicación sabe que existe —los abiertos
-     * tipo Gemma tienen aquí hasta su fila de cuotas— se rechazaba al elegirlo
-     * y se sustituía en silencio por otro. Elegir un modelo y que te conteste
-     * uno distinto es el peor de los fallos: parece que el ajuste no sirve.
-     */
-    ...(leerCatalogoModelos()?.modelos.map(m => m.id) || [])
+    ...(leerCatalogoModelos()?.modelos.map(m => m.id).filter(id => /^gemma-4/i.test(id)) || [])
   ];
   if (!validIds.includes(trimmed)) {
     return fallback;
@@ -399,7 +405,8 @@ const LIMITES_CAPA_GRATUITA: { patron: RegExp; limites: LimitesDeCuota }[] = [
   { patron: /^gemma/i, limites: { rpm: 30, tpm: 16000, rpd: 14400 } },
   // Flash Lite (Gemini 3.1 Flash Lite): el caballo de batalla para volumen (500 RPD).
   { patron: /flash-lite/i, limites: { rpm: 15, tpm: 250000, rpd: 500 } },
-  // Flash de la familia 3.x: los mejores para narrar y los más racionados (20 RPD).
+  // Gemini 4 (Hydrogen, Neon, Carbon, Argon) y Gemini 3: modelos de narración principal.
+  { patron: /gemini-4/i, limites: { rpm: 5, tpm: 250000, rpd: 20 } },
   { patron: /gemini-3/i, limites: { rpm: 5, tpm: 250000, rpd: 20 } }
 ];
 
@@ -602,60 +609,62 @@ export function setStoredAutoBackgroundTasks(enabled: boolean): void {
  * la capa gratuita: cuántas peticiones al día da cada uno. Los de narrar van
  * racionados a veinte, y gastarlos preguntando dudas es quedarse sin jugar.
  */
-export function modelosParaElDirector(): { id: string; nombre: string; rpd: number; abierto: boolean }[] {
+export function modelosParaElDirector(): { id: string; nombre: string; rpd: number; abierto: boolean; local?: boolean }[] {
   const vistos = new Set<string>();
-  const salida: { id: string; nombre: string; rpd: number; abierto: boolean }[] = [];
+  const salida: { id: string; nombre: string; rpd: number; abierto: boolean; local?: boolean }[] = [];
 
-  const anadir = (id: string, nombre: string) => {
+  const anadir = (id: string, nombre: string, local = false) => {
     const limpio = (id || '').trim();
-    if (!limpio || vistos.has(limpio) || isModelDeprecated(limpio)) return;
+    if (!limpio || vistos.has(limpio)) return;
+    if (!local && !esGemma4(limpio)) return;
     vistos.add(limpio);
     salida.push({
       id: limpio,
       nombre: nombre || limpio,
-      rpd: limitesGratuitos(limpio).rpd,
-      abierto: esModeloAbierto(limpio)
+      rpd: local ? 999999 : limitesGratuitos(limpio).rpd,
+      abierto: true,
+      local
     });
   };
 
-  AVAILABLE_MODELS.forEach(m => anadir(m.id, m.name));
-  AUXILIARY_BACKGROUND_MODELS.forEach(m => anadir(m.id, m.name));
-  (leerCatalogoModelos()?.modelos || []).forEach(m => anadir(m.id, m.nombre));
+  // Primero modelos locales Gemma 4 detectados en el PC (sin cuota ni API key)
+  leerModelosLocalesGuardados().forEach(m => anadir(m.id, m.name, true));
+  AUXILIARY_BACKGROUND_MODELS.forEach(m => anadir(m.id, m.name, false));
+  AVAILABLE_MODELS.forEach(m => anadir(m.id, m.name, false));
 
-  // Primero los que más dan de sí al día, que es el criterio de esta pestaña.
-  return salida.sort((a, b) => b.rpd - a.rpd);
+  return salida;
+}
+
+export function esModeloDePagoPro(modelId: string): boolean {
+  return /^gemini-4-(neon|carbon|argon)\b/i.test((modelId || '').trim()) || /-pro\b/i.test((modelId || '').trim());
 }
 
 export function cadenaSinGastarCuotaDeJuego(initialModel: string): string[] {
   const base = sanitizeModelId(initialModel, DEFAULT_BACKGROUND_MODEL_ID);
-  const suRpd = limitesGratuitos(base).rpd;
   if (!getStoredAutoFailover()) return [base];
-
-  const candidatos = [...AVAILABLE_MODELS.map(m => m.id)].filter(
-    id => id !== base && !isModelDeprecated(id) && limitesGratuitos(id).rpd >= suRpd
-  );
-  // Los más holgados primero: el respaldo debe alejarse del racionamiento, no
-  // acercarse a él.
-  candidatos.sort((a, b) => limitesGratuitos(b).rpd - limitesGratuitos(a).rpd);
-  return [base, ...candidatos];
+  if (esModeloLocal(base)) {
+    const { keys } = getRotatedApiKeys();
+    return keys.length > 0 ? [base, BACKUP_MODEL_ID] : [base];
+  }
+  const chain: string[] = [base];
+  for (const m of [BACKUP_MODEL_ID, DEFAULT_MODEL_ID]) {
+    if (!chain.includes(m)) chain.push(m);
+  }
+  return chain;
 }
 
 export function getModelFailoverChain(initialModel: string): string[] {
   const safeInitial = sanitizeModelId(initialModel, DEFAULT_MODEL_ID);
-  const standardFallbacks = [
-    'gemini-3.8-flash',
-    'gemini-3.7-flash'
-  ];
-  // Con el respaldo apagado se usa el modelo elegido y punto. Antes esta rama
-  // devolvía exactamente la misma cadena que la de abajo, así que el interruptor
-  // no apagaba nada: quien fijaba un modelo seguía viendo cómo la app saltaba a
-  // otro a la primera saturación.
   if (!getStoredAutoFailover()) {
     return [safeInitial];
   }
+  if (esModeloLocal(safeInitial)) {
+    const { keys } = getRotatedApiKeys();
+    return keys.length > 0 ? [safeInitial, BACKUP_MODEL_ID] : [safeInitial];
+  }
   const chain: string[] = [safeInitial];
-  for (const m of standardFallbacks) {
-    if (!chain.includes(m) && !isModelDeprecated(m)) {
+  for (const m of [BACKUP_MODEL_ID, DEFAULT_MODEL_ID]) {
+    if (!chain.includes(m)) {
       chain.push(m);
     }
   }
@@ -669,9 +678,7 @@ export function getModelFailoverChain(initialModel: string): string[] {
 export function getStoredBackgroundModel(): string {
   const local = localStorage.getItem('gemini_background_model');
   if (local && local.trim()) {
-    const trimmed = local.trim();
-    const validIds = AUXILIARY_BACKGROUND_MODELS.map(m => m.id);
-    if (validIds.includes(trimmed)) return trimmed;
+    return sanitizeModelId(local, DEFAULT_BACKGROUND_MODEL_ID);
   }
   return DEFAULT_BACKGROUND_MODEL_ID;
 }
@@ -683,7 +690,6 @@ export function setStoredBackgroundModel(modelId: string): void {
 
 /**
  * Devuelve el modelo para tareas auxiliares, sincronización y memoria.
- * En modo saldo/pago, hereda directamente el modelo activo de la partida (Gemini 3.8 / 3.7 Flash).
  */
 export function getBackgroundTaskModel(): string {
   return getStoredBackgroundModel();
@@ -692,9 +698,7 @@ export function getBackgroundTaskModel(): string {
 export function getStoredModel(): string {
   const local = localStorage.getItem('gemini_model');
   if (local && local.trim()) {
-    const trimmed = local.trim();
-    const validIds = AVAILABLE_MODELS.map(m => m.id);
-    if (validIds.includes(trimmed)) return trimmed;
+    return sanitizeModelId(local, DEFAULT_MODEL_ID);
   }
   return DEFAULT_MODEL_ID;
 }
@@ -706,7 +710,7 @@ export function setStoredModel(modelId: string): void {
 
 export type SafetyThreshold =
   'BLOCK_NONE' | 'BLOCK_ONLY_HIGH' | 'BLOCK_MEDIUM_AND_ABOVE' | 'BLOCK_LOW_AND_ABOVE';
-export type ThinkingLevelSetting = 'AUTO' | 'HIGH' | 'LOW' | 'MINIMAL';
+export type ThinkingLevelSetting = 'AUTO' | 'XHIGH' | 'HIGH' | 'MEDIUM' | 'LOW' | 'MINIMAL';
 
 export function getStoredSafetyLevel(): SafetyThreshold {
   const local = localStorage.getItem('gemini_safety_level');
@@ -725,35 +729,68 @@ export function setStoredSafetyLevel(level: SafetyThreshold): void {
 
 export function getStoredThinkingLevel(): ThinkingLevelSetting {
   const local = localStorage.getItem('gemini_thinking_level');
-  if (local && ['AUTO', 'HIGH', 'LOW', 'MINIMAL'].includes(local)) {
+  if (local && ['AUTO', 'XHIGH', 'HIGH', 'MEDIUM', 'LOW', 'MINIMAL'].includes(local)) {
     return local as ThinkingLevelSetting;
   }
-  return 'MINIMAL'; // Por defecto: MINIMAL (sin retraso de pensamiento) para respuesta instantánea (<2s TTFT) en rol conversacional
+  return 'LOW'; // Por defecto: LOW (compatible con Gemini 4 y Gemini 3, latencia baja)
 }
 
 export function setStoredThinkingLevel(level: ThinkingLevelSetting): void {
   localStorage.setItem('gemini_thinking_level', level);
 }
 
-export function getThinkingBudgetConfig(thinkingSetting: ThinkingLevelSetting, modelId?: string) {
-  // Los modelos Gemini 2.5 y Gemma antiguos (Gemma 2/3) no admiten thinkingConfig.
-  // La familia Gemini 3.x (3.8, 3.7, 3.6, 3.5) y Gemma 4 31B admiten razonamiento configurable.
-  if (modelId) {
-    const isGemini3 =
-      modelId.includes('3.8') ||
-      modelId.includes('3.7') ||
-      modelId.includes('3.6') ||
-      modelId.includes('3.5') ||
-      modelId.includes('gemini-3');
-    const isGemma4Model = esGemma4(modelId);
-    if (!isGemini3 && !isGemma4Model) {
-      return undefined;
-    }
+export function getThinkingBudgetConfig(
+  thinkingSetting: ThinkingLevelSetting,
+  modelId?: string
+): { thinkingLevel: ThinkingLevel } | undefined {
+  if (thinkingSetting === 'AUTO') return undefined;
+
+  const id = (modelId || '').toLowerCase().trim();
+  const isGemini4Model = esGemini4(id);
+  const isGemini3Model = id.includes('gemini-3');
+  const isGemma4Model = esGemma4(id);
+
+  if (id && !isGemini4Model && !isGemini3Model && !isGemma4Model) {
+    return undefined;
   }
-  if (thinkingSetting === 'HIGH') return { thinkingBudget: 4096, thinkingLevel: 'HIGH' };
-  if (thinkingSetting === 'LOW') return { thinkingBudget: 1024, thinkingLevel: 'LOW' };
-  if (thinkingSetting === 'MINIMAL') return { thinkingBudget: 0, thinkingLevel: 'MINIMAL' };
-  return undefined; // AUTO: el modelo decide dinámicamente el presupuesto de razonamiento
+
+  // Gemini 4 y Gemini 3 usan `thinkingLevel` (nunca `thinkingBudget`, que devuelve 400 en Gemini 4).
+  if (isGemini4Model) {
+    if (thinkingSetting === 'XHIGH') {
+      const supportsXHigh = id.includes('gemini-4-neon') || id.includes('gemini-4-hydrogen');
+      return {
+        thinkingLevel: supportsXHigh ? ThinkingLevel.XHIGH : ThinkingLevel.HIGH
+      };
+    }
+    if (thinkingSetting === 'HIGH') return { thinkingLevel: ThinkingLevel.HIGH };
+    if (thinkingSetting === 'MEDIUM') return { thinkingLevel: ThinkingLevel.MEDIUM };
+    // Gemini 4 no soporta MINIMAL (devuelve 400): degradamos con seguridad a LOW.
+    return { thinkingLevel: ThinkingLevel.LOW };
+  }
+
+  // Gemma 4 usa `thinkingLevel` con MINIMAL (pensamiento suprimido/mínimo) o HIGH.
+  if (isGemma4Model) {
+    if (thinkingSetting === 'MINIMAL' || thinkingSetting === 'LOW') {
+      return { thinkingLevel: ThinkingLevel.MINIMAL };
+    }
+    return { thinkingLevel: ThinkingLevel.HIGH };
+  }
+
+  // Gemma 4 usa `thinkingLevel` con MINIMAL (pensamiento suprimido/mínimo) o HIGH.
+  if (isGemma4Model) {
+    if (thinkingSetting === 'MINIMAL' || thinkingSetting === 'LOW') {
+      return { thinkingLevel: ThinkingLevel.MINIMAL };
+    }
+    return { thinkingLevel: ThinkingLevel.HIGH };
+  }
+
+  if (thinkingSetting === 'XHIGH' || thinkingSetting === 'HIGH') {
+    return { thinkingLevel: ThinkingLevel.HIGH };
+  }
+  if (thinkingSetting === 'MEDIUM') return { thinkingLevel: ThinkingLevel.MEDIUM };
+  if (thinkingSetting === 'LOW') return { thinkingLevel: ThinkingLevel.LOW };
+  if (thinkingSetting === 'MINIMAL') return { thinkingLevel: ThinkingLevel.MINIMAL };
+  return undefined;
 }
 
 /**
@@ -1533,10 +1570,18 @@ export async function testKeyAgainstModel(apiKey: string, modelId: string): Prom
   }
   try {
     const ai = new GoogleGenAI({ apiKey: cleaned });
+    const pingConfig: Record<string, unknown> = {};
+    if (supportsSamplingParams(modelId)) {
+      pingConfig.maxOutputTokens = 1;
+      pingConfig.temperature = 0;
+    } else {
+      const lowThinking = getThinkingBudgetConfig('LOW', modelId);
+      if (lowThinking) pingConfig.thinkingConfig = lowThinking;
+    }
     await ai.models.generateContent({
       model: modelId,
-      contents: 'ping',
-      config: { maxOutputTokens: 1, temperature: 0 }
+      contents: 'Responde solo OK.',
+      config: Object.keys(pingConfig).length ? pingConfig : undefined
     });
     return {
       key: cleaned,
@@ -2448,10 +2493,17 @@ ${memoriaDelProyecto}
   }
 
   let userDirectivesBlock = '';
-  if (project.memory?.memory_edits && project.memory.memory_edits.length > 0) {
+  const prefSummary = (project.memory?.preferencesSummary || '').trim();
+  const prefEdits = project.memory?.memory_edits || [];
+  if (prefSummary || prefEdits.length > 0) {
+    const lineas: string[] = [];
+    if (prefSummary) lineas.push(`Resumen: ${prefSummary}`);
+    if (prefEdits.length > 0) {
+      lineas.push(...prefEdits.map((e, idx) => `${idx + 1}. ${e.text}`));
+    }
     userDirectivesBlock = `
-=== DIRECTIVAS Y EDICIONES MANUALES DEL USUARIO (CUMPLIMIENTO OBLIGATORIO) ===
-${project.memory.memory_edits.map((e, idx) => `${idx + 1}. ${e.text}`).join('\n')}
+=== ⭐ PREFERENCIAS DE NARRACIÓN, LORE Y MESA (CUMPLIMIENTO OBLIGATORIO) ===
+${lineas.join('\n')}
 `;
   }
 
@@ -3861,45 +3913,7 @@ ${diario.length ? `ÚLTIMOS DÍAS REGISTRADOS EN LA AGENDA:\n${diario.map(d => {
   // cualquiera al medir tokens, donde los números concretos dan igual. Va al
   // final, con lo volátil, para no romper el caché del prefijo estable.
 
-  // Gestión de enfermedades, agotamiento y salud
-  const diseaseConfig = project.diseaseConfig || {
-    system: 'dnd5e_2024',
-    autoPenalties: true
-  };
-
-  let diseaseSection = '';
-  if (diseaseConfig.system === 'narrative_only') {
-    diseaseSection = `### GESTIÓN DE ENFERMEDADES, SALUD Y AGOTAMIENTO (MODO NARRATIVO EXCLUSIVO)
-- Las enfermedades, heridas y fatiga se representan exclusivamente mediante descripción literaria, sensaciones y roleplay, sin aplicar penalizaciones numéricas estrictas salvo que la situación lo requiera de forma dramática.`;
-  } else {
-    const isClassic = diseaseConfig.system === 'dnd5e';
-    const is2024 = diseaseConfig.system === 'dnd5e_2024';
-    
-    diseaseSection = `### GESTIÓN DE ENFERMEDADES, AGOTAMIENTO Y ESTADO DE SALUD
-- **Sistema de Reglas Activo:** ${isClassic ? 'D&D 5e Clásico (6 Niveles de Agotamiento)' : is2024 ? 'D&D 2024 / 5.5e (Agotamiento d20 acumulativo -1 por nivel del 1 al 10)' : 'Sistema Personalizado de Campaña'}
-- **Penalizadores Automáticos del Narrador:** ${diseaseConfig.autoPenalties ? 'ACTIVADOS (El Narrador debe arbitrar y aplicar penalizadores mecánicos de forma autónoma según las dolencias, heridas, venenos, frío, falta de sueño y nivel de agotamiento del protagonista en cada tirada y reflejarlos en [ESTADO: ...])' : 'DESACTIVADOS (Solo aplicar penalizadores cuando el jugador lo solicite expresamente)'}
-${diseaseConfig.exhaustionRules ? `\n- **Reglas de Agotamiento y Fatiga:**\n${diseaseConfig.exhaustionRules}` : ''}
-${diseaseConfig.customRules ? `\n- **Reglas de Enfermedad, Contagio y Estrés:**\n${diseaseConfig.customRules}` : ''}
-- **Pautas de Arbitraje Clínico y Biológico:**
-  1. Si el protagonista sufre una enfermedad (ej. Fiebre de las alcantarillas, esporas fúngicas, gangrena), veneno, hipotermia o agotamiento, descríbelo en la escena y añade la condición al registro final: \`[ESTADO: PG ... | condiciones: Enfermo (...), Agotamiento X, ...]\`.
-  2. ${diseaseConfig.autoPenalties ? 'Cuando solicites una tirada de d20 o calcules el resultado del PJ, ten en cuenta activamente las desventajas, penalizadores numéricos o modificaciones de CD que correspondan a su estado de salud actual.' : ''}
-  3. Tras un Descanso Largo o al cumplir 24 horas en el calendario, pide la correspondiente Tirada de Salvación de Constitución para evaluar si la enfermedad remite, se estabiliza o empeora.`;
-  }
-
-  // El orden importa por dinero y por espera. Gemini cachea el prefijo común
-  // entre peticiones, y ese prefijo se rompe en el primer carácter que cambia.
-  //
-  // La intención estaba escrita aquí desde el principio, pero el montaje no la
-  // cumplía: la ficha del protagonista (que cambia en cuanto se gasta una
-  // moneda) iba ANTES de los documentos, y la memoria y el calendario (que
-  // cambian cada turno) antes del bloque de directivas. Con casi quince mil
-  // tokens estables escondidos detrás de contenido volátil, la caché se rompía
-  // en el primer turno y se reprocesaba todo desde cero una y otra vez.
-  //
-  // Ahora se montan dos bloques: primero TODO lo que no cambia entre turnos, y
-  // después lo vivo. Como el bloque de directivas deja de ser lo último que se
-  // lee, al final se repite en dos líneas el compromiso de formato, que es lo
-  // que de verdad necesita estar fresco.
+  // El orden importa: primero lo estable (directivas y base de conocimiento) y detrás lo vivo.
   const manualDmRollsSection = project.manualDmRolls ? `
 ### ⛔🎲 TIRADAS DE DM / PNJS MANUALES (EXIGENCIA DE MESA)
 - **MODO DE TIRADAS MANUALES ACTIVADO:** NUNCA resuelvas tiradas de PNJs, guardias, trampas o del DM de forma automática, ni escribas un resultado numérico de un dado de PNJ, ni emitas \`[Tirada DM (...)]\` con un número dentro. **En esta mesa no tienes dados.**
@@ -3910,54 +3924,20 @@ ${diseaseConfig.customRules ? `\n- **Reglas de Enfermedad, Contagio y Estrés:**
 
   const bloqueEstable = `${activeInstructions}
 
-${diseaseSection ? `${diseaseSection}\n\n` : ''}${manualDmRollsSection ? `${manualDmRollsSection}\n\n` : ''}### BASE DE CONOCIMIENTO (DOCUMENTOS, FICHAS Y MATERIAL ADJUNTO)
+${manualDmRollsSection ? `${manualDmRollsSection}\n\n` : ''}### BASE DE CONOCIMIENTO (DOCUMENTOS, FICHAS Y MATERIAL ADJUNTO)
 Los siguientes archivos forman parte del canon íntegro del mundo y debes utilizarlos como fuente de verdad sobre PNJs, lugares, eventos pasados, reglas, oráculos y ambientación:
 ${filesText || 'No hay documentos de texto adicionales siempre presentes.'}
 ${deConsultaCatalogo}
 ${fichasPermanentes ? `\n\n### 📜 FICHAS Y DOCUMENTOS PERMANENTES DE LA MESA\n${fichasPermanentes}` : ''}`;
 
-  // Todo lo que cambia de un turno a otro. Va detrás para no romper el prefijo
-  // cacheado, y de paso queda pegado a la escena, que es donde mejor se atiende.
-  /*
-   * EL PRIMER TURNO DE UN CAPÍTULO SIEMPRE ABRE CON HUD.
-   *
-   * La regla del HUD decía «se muestra al cambiar de lugar, al avanzar el día
-   * o cuando cambian salud o recursos». Al empezar capítulo no ha cambiado
-   * nada todavía, así que el Narrador lo omitía con toda la razón… y con eso
-   * se caían cuatro cosas de golpe: el contador de jornadas del capítulo se
-   * quedaba a cero (y con él desaparecía el botón que lo enseña), el diario no
-   * recibía entrada de ese día, el lugar no se refrescaba —que es de donde
-   * sale la detección de travesía— y el capítulo exportado empezaba sin
-   * ninguna ancla de dónde y cuándo.
-   *
-   * Un capítulo nuevo es exactamente el momento en que hay que decir dónde y
-   * cuándo estamos. Y no se le pide que lo deduzca: se le dice el turno que
-   * es, que es lo que no puede discutir.
-   */
   const turnosJugados = (currentChat.messages || []).filter(
     m => m.role === 'model' && m.content && m.content !== 'Pensando...' && m.content !== 'Tirando dados...'
   ).length;
   const aperturaDeCapitulo =
     turnosJugados === 0
-      ? `
-
-⭐ **ESTE ES EL PRIMER TURNO DEL CAPÍTULO, ASÍ QUE ABRE CON EL BLOQUE DE HUD.** No es opcional aquí aunque no haya cambiado nada desde el capítulo anterior: un capítulo que empieza sin decir dónde ni cuándo deja a la aplicación sin fecha que contar, al diario sin entrada de hoy y al lugar sin refrescar. Encabezado cinemático con formato:
-\`\`\`
-📍 [Lugar exacto] · [contenedor] · [región] — [fecha del calendario], [momento del día]
-🌤 [Clima / ambiente sensorial] · [luz] · 👥 [quién está en escena]
-\`\`\`
-Ejemplo canónico:
-\`\`\`
-📍 One-Eyed Jax · Salón reservado de la trastienda · Distrito Mirabar, Luskan — 22 de Ches, 1492 CV, noche cerrada
-🌤 Aguanieve azotando los ventanucos emplomados · Olor a turba encendida, cera y vino especiado · 👥 Jarlaxle Baenre, Kimmuriel Oblodra, Braelin Janquay, Dab'nay Tr'arach, Aryendell
-\`\`\`
-⚠️ La fecha va DESPUÉS del guion largo y es obligatoria: sin ella la aplicación no puede contar la jornada. Y el lugar tiene que ser dónde se está AHORA —si se sigue a bordo, se dice el barco y el mar, no el puerto al que se va—.`
+      ? `\n\n⭐ **Primer turno del capítulo:** abre arriba con el Mini HUD: \`📍 Lugar · ⌛ Bloque (Mañana / Tarde / Noche) · 🗓️ Fecha · 🌙 Fase lunar\` (y debajo citas pendientes si las hay).`
       : '';
 
-  /*
-   * 🎬 FRENTES PARALELOS. Con el grupo partido, cuánto lleva la cámara en el
-   * frente activo; a los tres turnos se le recuerda que toca corte (§8.1).
-   */
   const frentes = project.memory?.frentes;
   const turnosEnFrente =
     frentes && frentes.chatId === currentChat.id ? Math.max(0, turnosJugados - frentes.desdeMensaje) : -1;
@@ -3983,45 +3963,8 @@ ${memoryContext}
 ${calendarioSection}
 
 ### ESTADO ACTUAL DEL PROTAGONISTA (AHORA MISMO)
-Estado actual conocido: PG ${pc?.hp ?? '?'}/${pc?.maxHp ?? '?'}, CA ${pc?.ac ?? '?'}${pc?.conditions?.length ? `, condiciones: ${pc.conditions.join(', ')}` : ''}.
-${(() => {
-  /*
-   * 😮‍💨 EL AGOTAMIENTO, COMO NÚMERO Y CON SU CUENTA HECHA.
-   *
-   * El agotamiento de esta mesa es aritmética: −1 a TODAS las tiradas de d20
-   * por nivel. Vivía como palabra suelta dentro de «condiciones», y con texto
-   * libre no se suma nada: se escribía una vez y no volvía a descontarse ni a
-   * subir. Aquí va el número, y va con el −X ya calculado, porque pedirle a un
-   * modelo pequeño que reste en mitad de una escena es pedirle que se olvide.
-   */
-  const n = pc?.agotamiento;
-  const partes: string[] = [];
-  if (typeof n === 'number' && n > 0) {
-    partes.push(
-      `😮‍💨 AGOTAMIENTO NIVEL ${n} DE 10 → **−${n} a TODAS sus tiradas de d20** (ataques, salvaciones y pruebas de atributo) y −${n * 5} pies de velocidad. ` +
-        `Aplícalo a cada CD y a cada resultado, y que se le NOTE en la prosa: le pesan los brazos, tarda en enfocar, se apoya donde antes no se apoyaba. ` +
-        (n >= 8
-          ? `⚠️ A este nivel está al borde: al 10 muere o se desploma. `
-          : '') +
-        `Un descanso largo con comida y agua le quita uno; súbelo o bájalo con \`[ESTADO: agotamiento: N]\` cuando la escena lo justifique.`
-    );
-  }
-  const males = pc?.dolencias?.filter(d => d?.nombre) || [];
-  if (males.length) {
-    partes.push(
-      `🤒 ENFERMA: ${males
-        .map(
-          d =>
-            `**${d.nombre}**${d.cd ? ` (salvación de CON, CD ${d.cd})` : ''} — lleva ${d.exitos || 0}/2 éxitos seguidos` +
-            `${d.notas ? `. ${d.notas}` : ''}`
-        )
-        .join(' · ')}. ` +
-        `Cada 24 h de mundo o cada descanso largo le toca una salvación: dos éxitos SEGUIDOS la curan, y un fallo agrava los síntomas o le añade un nivel de agotamiento. ` +
-        `Lleva la cuenta con \`[DOLENCIA: nombre | exitos: N]\` y quítala con \`[DOLENCIA: nombre | curada]\`. ⛔ Y que se note en cada escena: la enfermedad no es una etiqueta, es sudor, temblor y decisiones peores.`
-    );
-  }
-  return partes.join('\n');
-})()}
+Estado actual conocido: PG ${pc?.hp ?? '?'}/${pc?.maxHp ?? '?'}, CA ${pc?.ac ?? '?'}${pc?.conditions?.length ? `, condiciones: ${pc.conditions.join(', ')}` : ''}${typeof pc?.agotamiento === 'number' && pc.agotamiento > 0 ? `, cansancio/agotamiento: ${pc.agotamiento}/6` : ''}.
+${''}
 ${
   pc?.name || pc?.race || pc?.languages?.length
     ? `
@@ -4134,7 +4077,7 @@ ${bloqueVivo}`;
    * algo que ella solo pensó. No se añade si no hay texto suyo que proteger.
    */
   const recordatorioDeTurno = userText.trim()
-    ? `\n\n[⛔ CÓMO SE LEE LO QUE ACABA DE ESCRIBIR LA JUGADORA (aplícalo, no lo narres): eso NO es prosa tuya que continuar, es lo que ella DECLARA, esté en primera o en tercera persona y lleve corchetes o no. 1) No se lo devuelvas ampliado: ni gestos, ni posturas, ni miradas, ni MOTIVOS que ella no haya escrito. Arranca por el mundo. 2) De todo lo que haya ahí, para el mundo solo EXISTE lo que un testigo con ojos y oídos habría captado desde donde está. Los juicios, opiniones, comparaciones, recuerdos y motivos NO han salido de su boca: ningún PNJ los responde, los alude ni los adivina. Callar sí se ve, y un PNJ puede interpretarlo mal —eso es bueno—; acertar con el porqué porque tú lo has leído, no. 3) UN SOLO LATIDO NARRATIVO Y FINAL ABIERTO: Prohibido resolver un clímax o conflicto de golpe; termina suspendido en el siguiente estímulo o réplica. ⛔ CERO preguntas burocráticas o menús de opciones tipo test (A/B/C). 4) Si hay tirada pendiente o pedida, detén la narración en seco tras la petición. 5) Éxito con Complicación: si el resultado iguala la CD o queda a 1-2 puntos, tiene éxito pero con consecuencia inmediata. 6) SUBTEXTO Y PESO EMOCIONAL DE PNJs: Cero autómatas o cinismo plano. Si la escena o las palabras tocan una fibra íntima del PNJ (orgullo, miedo, apego, herida del pasado), que el impacto se delate en su cuerpo y en una pausa antes de su réplica. Sostén la incomodidad o la tensión; no la disuelvas con prisas ni con distracciones externas.]`
+    ? `\n\n[Recordatorio: nunca decidas ni narres por el PJ; los PNJs solo saben lo que ven u oyen físicamente; avanza en tiempo real un solo latido (200–450 palabras) y cierra en prosa limpia sin «¿Qué haces?» ni menús; si pides tirada, para en seco.]`
     : '';
   const finalUserPayload = userText + diceContext + recordatorioDeTurno;
 
@@ -4430,30 +4373,16 @@ export async function generateStoryTurnStream({
   const currentChat = chats.find(c => c.id === currentChatId);
   if (!currentChat) throw new Error('Sesión no encontrada.');
 
+  const baseModel = getStoredModel();
   const { keys: rotadas, totalKeys } = getRotatedApiKeys();
-  if (rotadas.length === 0) {
+  if (rotadas.length === 0 && !esModeloLocal(baseModel)) {
     throw new Error(
-      'La clave de API de Gemini no está configurada.\n\nPulsa el botón "Motor" de la barra superior e introduce tu clave de Google AI Studio.'
+      'La clave de API de Google AI Studio no está configurada.\n\nPulsa el botón del modelo en la barra superior para introducir tu clave API o elegir un Gemma 4 instalado en tu PC.'
     );
   }
 
-  const baseModel = getStoredModel();
-  /*
-   * EL ENFRIAMIENTO EXISTÍA Y NO LLEGABA AQUÍ.
-   *
-   * Cuando un modelo devuelve 503 se apunta como saturado y se aparta un rato,
-   * y eso ya funcionaba... en las tareas de fondo. La NARRACIÓN —que es donde
-   * se lee el «Google saturado en el modelo anterior»— construía su cadena sin
-   * mirar el apunte, así que seguía empezando cada turno por el mismo modelo
-   * que acababa de decir que no podía. De ahi que el aviso no dejara de salir
-   * por mucho que existiera el enfriamiento: la regla estaba escrita y no
-   * llegaba al sitio donde se decide.
-   *
-   * Los que están en frío no se descartan, se van al final: si estuvieran todos
-   * saturados hay que intentarlo con alguno igualmente.
-   */
   const cadenaCruda = getModelFailoverChain(baseModel);
-  const enFrioAhora = cadenaCruda.filter(m => modeloEnEnfriamiento(m));
+  const enFrioAhora = cadenaCruda.filter(m => !esModeloLocal(m) && modeloEnEnfriamiento(m));
   const failoverChain =
     enFrioAhora.length && enFrioAhora.length < cadenaCruda.length
       ? [...cadenaCruda.filter(m => !modeloEnEnfriamiento(m)), ...enFrioAhora]
@@ -4481,6 +4410,75 @@ export async function generateStoryTurnStream({
     const currentModel = failoverChain[modelIndex];
     if (modelosAusentes.has(currentModel)) continue;
     if (signal?.aborted) return;
+
+    // Ejecución directa contra Gemma 4 local instalado en el PC (Ollama / LM Studio) — sin API key
+    if (esModeloLocal(currentModel)) {
+      const localDisplayName = nombreModeloLocal(currentModel);
+      let fullText = initialPrefix || '';
+      let lastSaveTime = Date.now();
+      let idLlamadaLocal = '';
+      try {
+        setLoadingText(`Narrando en local con ${localDisplayName}...`);
+        const { sys, contents, documentos: documentosDelEnvio } = buildTurnPayload({
+          project,
+          currentChatId,
+          chats,
+          files,
+          userText,
+          dicePool: rollDicePool()
+        });
+        idLlamadaLocal = abrirLlamada({
+          proposito: initialPrefix ? 'Turno narrado (local · continuar)' : 'Turno narrado (local)',
+          modelo: currentModel,
+          intento: 0,
+          esRespaldo: modelIndex > 0,
+          caracteresEnviados: (sys?.length || 0) + JSON.stringify(contents || '').length,
+          documentos: documentosDelEnvio,
+          proyecto: project.name,
+          capitulo: currentChat.name
+        });
+        const localStream = streamLocalGemma4({
+          modelId: currentModel,
+          contents,
+          systemInstruction: sys,
+          temperature: getStoredTemperature(),
+          topP: getStoredTopP(),
+          signal
+        });
+        for await (const chunk of localStream) {
+          if (signal?.aborted) break;
+          if (chunk.text) {
+            fullText += chunk.text;
+            onChunk(fullText);
+          }
+          const now = Date.now();
+          if (now - lastSaveTime > 1500 && fullText.length > 0) {
+            lastSaveTime = now;
+            await persistir(fullText, false);
+          }
+        }
+        if (signal?.aborted) {
+          if (fullText.trim().length > 0) await persistir(fullText.trim(), true);
+          return;
+        }
+        if (fullText.trim().length === 0) {
+          throw new Error(`${localDisplayName} devolvió una respuesta vacía.`);
+        }
+        await persistir(fullText, true);
+        cerrarLlamada(idLlamadaLocal, { estado: 'ok', motivoDeCierre: 'STOP' });
+        return;
+      } catch (localErr: any) {
+        if (idLlamadaLocal) {
+          cerrarLlamada(idLlamadaLocal, {
+            estado: signal?.aborted ? 'cortada' : 'fallo',
+            detalle: String(localErr?.message || localErr).slice(0, 300)
+          });
+        }
+        if (signal?.aborted) return;
+        lastError = localErr;
+        continue;
+      }
+    }
 
     const disponibles = clavesDisponibles(rotadas, clavesMuertas);
     if (disponibles.length === 0) break;
@@ -4552,10 +4550,10 @@ export async function generateStoryTurnStream({
 
           const abierto = esModeloAbierto(currentModel);
           const gemma4 = esGemma4(currentModel);
+          const allowSampling = supportsSamplingParams(currentModel);
           const config: any = {
             systemInstruction: sys,
-            temperature: tempSetting,
-            topP: topPSetting,
+            ...(allowSampling ? { temperature: tempSetting, topP: topPSetting } : {}),
             abortSignal: signal,
             ...(abierto ? {} : { safetySettings: buildSafetySettings(safetySetting) })
           };
@@ -4615,7 +4613,9 @@ export async function generateStoryTurnStream({
               (errStr.includes('systeminstruction') ||
                 errStr.includes('system_instruction') ||
                 errStr.includes('thinkingconfig') ||
-                errStr.includes('thinking_config'))
+                errStr.includes('thinking_config') ||
+                errStr.includes('thinkinglevel') ||
+                errStr.includes('thinking_level'))
             ) {
               const fallbackConfig = { ...config };
               let fallbackContents = [...contents];
@@ -4638,7 +4638,12 @@ export async function generateStoryTurnStream({
                   ];
                 }
               }
-              if (errStr.includes('thinkingconfig') || errStr.includes('thinking_config')) {
+              if (
+                errStr.includes('thinkingconfig') ||
+                errStr.includes('thinking_config') ||
+                errStr.includes('thinkinglevel') ||
+                errStr.includes('thinking_level')
+              ) {
                 delete fallbackConfig.thinkingConfig;
               }
               currentConfig = fallbackConfig;
@@ -5399,6 +5404,45 @@ export async function generateContentWithFailover({
     if (signal?.aborted) throw new Error('Tarea cancelada.');
     if (sinTiempo()) break;
 
+    // Ejecución directa contra Gemma 4 local en PC (Ollama / LM Studio) — sin API key
+    if (esModeloLocal(model)) {
+      const relojLocal = new AbortController();
+      const abortarLocal = setTimeout(() => relojLocal.abort(), plazo);
+      const cancelarLocal = () => relojLocal.abort();
+      signal?.addEventListener('abort', cancelarLocal, { once: true });
+      const idLocal = abrirLlamada({
+        proposito,
+        modelo: model,
+        intento: 0,
+        esRespaldo: i > 0
+      });
+      try {
+        const res = await generateLocalGemma4({
+          modelId: model,
+          contents,
+          systemInstruction: typeof config?.systemInstruction === 'string' ? config.systemInstruction : undefined,
+          temperature: typeof config?.temperature === 'number' ? config.temperature : undefined,
+          topP: typeof config?.topP === 'number' ? config.topP : undefined,
+          responseMimeType: config?.responseMimeType,
+          maxOutputTokens: config?.maxOutputTokens,
+          signal: relojLocal.signal
+        });
+        cerrarLlamada(idLocal, { estado: 'ok', motivoDeCierre: 'STOP' });
+        return res;
+      } catch (localErr: any) {
+        cerrarLlamada(idLocal, {
+          estado: signal?.aborted ? 'cortada' : 'fallo',
+          detalle: String(localErr?.message || localErr).slice(0, 300)
+        });
+        if (signal?.aborted) throw new Error('Tarea cancelada.');
+        lastError = localErr;
+        continue;
+      } finally {
+        clearTimeout(abortarLocal);
+        signal?.removeEventListener('abort', cancelarLocal);
+      }
+    }
+
     const disponibles = clavesDisponibles(todasLasClaves, clavesMuertas);
     if (disponibles.length === 0) break;
 
@@ -5418,21 +5462,43 @@ export async function generateContentWithFailover({
 
         const abierto = esModeloAbierto(model);
         const gemma4 = esGemma4(model);
+        const isG4 = esGemini4(model);
         const supportsThinking =
-          model.includes('3.8') ||
-          model.includes('3.7') ||
-          model.includes('3.6') ||
-          model.includes('3.5') ||
+          isG4 ||
           model.includes('gemini-3') ||
           gemma4;
+        const sanitizedThinking = (() => {
+          if (!supportsThinking || !config.thinkingConfig) return undefined;
+          const tc = { ...config.thinkingConfig };
+          if (isG4) {
+            delete tc.thinkingBudget;
+            if (tc.thinkingLevel === 'MINIMAL' || tc.thinkingLevel === ThinkingLevel.MINIMAL) {
+              tc.thinkingLevel = ThinkingLevel.LOW;
+            }
+          } else if (gemma4) {
+            delete tc.thinkingBudget;
+            if (tc.thinkingLevel === 'LOW' || tc.thinkingLevel === ThinkingLevel.LOW) {
+              tc.thinkingLevel = ThinkingLevel.MINIMAL;
+            } else if (
+              tc.thinkingLevel === 'MEDIUM' ||
+              tc.thinkingLevel === ThinkingLevel.MEDIUM ||
+              tc.thinkingLevel === 'XHIGH' ||
+              tc.thinkingLevel === ThinkingLevel.XHIGH
+            ) {
+              tc.thinkingLevel = ThinkingLevel.HIGH;
+            }
+          }
+          return Object.keys(tc).length > 0 ? tc : undefined;
+        })();
         const cleanedConfig: any = {
           ...config,
-          thinkingConfig: supportsThinking && (!abierto || gemma4) ? config.thinkingConfig : undefined,
+          ...(isG4 ? { temperature: undefined, topP: undefined, topK: undefined, candidateCount: undefined } : {}),
+          thinkingConfig: (!abierto || gemma4) ? sanitizedThinking : undefined,
           ...(abierto
             ? {
                 safetySettings: undefined,
                 tools: gemma4 ? config.tools : undefined,
-                thinkingConfig: gemma4 ? config.thinkingConfig : undefined,
+                thinkingConfig: gemma4 ? sanitizedThinking : undefined,
                 responseMimeType: gemma4 ? config.responseMimeType : undefined
               }
             : {})
@@ -6646,7 +6712,15 @@ ${historyToAnalyze}`;
  * (resumen, memoria general, sincronización completa y repaso del Director),
  * que escribían sobre lo mismo y se pisaban.
  */
-type ParteDelVolcado = 'cuaderno' | 'ficha' | 'bitacora' | 'memoria' | 'cronica';
+type ParteDelVolcado =
+  | 'cuaderno'
+  | 'reparto'
+  | 'mapa_biblioteca'
+  | 'guia_modulo'
+  | 'ficha'
+  | 'bitacora'
+  | 'memoria'
+  | 'cronica';
 
 export async function volcarDocumentosVivos({
   project,
@@ -6659,7 +6733,18 @@ export async function volcarDocumentosVivos({
   /** Índice del primer mensaje del capítulo que aún no se ha volcado. */
   desde: number;
   motivo: 'cierre' | 'manual';
-}): Promise<{ cuaderno: string; ficha: string; bitacora: string; memoria?: string; cronica?: string; leidos: number; porPartes?: boolean }> {
+}): Promise<{
+  cuaderno: string;
+  reparto?: string;
+  mapa_biblioteca?: string;
+  guia_modulo?: string;
+  ficha: string;
+  bitacora: string;
+  memoria?: string;
+  cronica?: string;
+  leidos: number;
+  porPartes?: boolean;
+}> {
   const docs = project.memory?.documentos_vivos;
   if (!docs) throw new Error('El proyecto todavía no tiene documentos vivos.');
 
@@ -6678,77 +6763,61 @@ export async function volcarDocumentosVivos({
     recortada = true;
   }
 
-  const pj = project.memory?.player_character?.name || 'la protagonista';
+  const pj = project.memory?.player_character?.name || 'el protagonista';
   const hoy =
     calendarioValido(project.calendar) && project.currentDate ? fechaLegible(project.calendar!, project.currentDate) : '';
   const ultima = docs.bitacora[docs.bitacora.length - 1];
   const canonDeMesa = (project.memory?.memory_edits || []).map(e => `- ${e.text}`).join('\n');
-  const memoriaActual = memoriaSinEstadoActual(project.memory?.raw_project_memory || '');
 
-  const contexto = `Eres el Director de Juego de una partida de rol en solitario, sentado después de jugar para poner al día tus documentos. Nada de narrar: solo actualizar.
+  const contexto = `Eres el Director de Juego de una partida de rol en solitario, actualizando los 3 documentos vivos de Memoria al cierre o avance del capítulo. Nada de narrar: solo actualizar con precisión.
 
 PROTAGONISTA: ${pj}
-${hoy ? `FECHA DE CAMPAÑA AHORA: ${hoy}\n` : ''}MOTIVO: ${motivo === 'cierre' ? `cierre del capítulo «${chat.name}»` : `volcado a mitad del capítulo «${chat.name}»`}
+${hoy ? `FECHA DE CAMPAÑA AHORA: ${hoy}\n` : ''}MOTIVO: ${motivo === 'cierre' ? `fin de capítulo «${chat.name}»` : `volcado intermedio del capítulo «${chat.name}»`}
 
-=== 🕯️ CUADERNO DEL GM ACTUAL (oculto para la jugadora) ===
+=== 🕯️ CUADERNO DEL GM — privado (ACTUAL) ===
 ${docs.cuaderno}
 
-=== 🎒 FICHA VIVA ACTUAL (visible y editable por la jugadora) ===
+=== 🎒 FICHA VIVA (ACTUAL) ===
 ${docs.ficha}
 
-${memoriaActual && motivo === 'cierre' ? `=== 🧭 MEMORIA DEL PROYECTO ACTUAL (quién, qué y cómo se juega) ===\n${memoriaActual}\n\n` : ''}${ultima ? `=== 📖 ÚLTIMA ENTRADA DE LA BITÁCORA (${ultima.capitulo}${ultima.parte ? `, parte ${ultima.parte}` : ''}) ===\n${ultima.texto}\n\n` : ''}${canonDeMesa ? `=== 📌 CANON Y REGLAS DE MESA ACORDADAS (respétalas) ===\n${canonDeMesa}\n\n` : ''}=== LO JUGADO DESDE EL ÚLTIMO VOLCADO${recortada ? ' (muy largo: llega solo el final)' : ''} ===
+${ultima ? `=== 📖 ÚLTIMA ENTRADA DE LA BITÁCORA (${ultima.capitulo}${ultima.parte ? `, parte ${ultima.parte}` : ''}) ===\n${ultima.texto}\n\n` : ''}${canonDeMesa ? `=== ⭐ PREFERENCIAS Y REGLAS DE MESA ACORDADAS ===\n${canonDeMesa}\n\n` : ''}=== LO JUGADO DESDE EL ÚLTIMO VOLCADO${recortada ? ' (recortado al final)' : ''} ===
 ${cronicaSesion}`;
 
-  /*
-   * Las reglas van por documento para poder pedir solo una parte: si un
-   * capítulo es tan largo que los tres documentos no caben en una respuesta,
-   * el JSON llega cortado, y entonces se reintenta por partes.
-   */
-  const REGLAS_COMUNES = `REGLAS PARA «cuaderno» y «ficha» (se REESCRIBEN ENTEROS):
-1. Conserva EXACTAMENTE los mismos encabezados «## …», en el mismo orden, y la primera línea «# …». Cada entrada va en su sección, como viñeta «- ». Una sección sin nada lleva «- (vacío)».
-2. Parte del documento actual y aplica solo lo que lo jugado cambia. Lo que no se ha tocado se copia tal cual: **no se pierde nada por el camino**.
-3. ⛔ Cero invención. Solo entra lo que lo jugado narra o lo que ya estaba escrito. Una captura, una requisa, una herida o una pérdida solo existen si hay una escena que las cuente de forma explícita: palabras sueltas como «presa» o «atada» no son una captura.
-4. Las etiquetas entre corchetes que aparezcan en lo jugado ([INVENTARIO: …], [RELOJ: …], [VÍNCULO: …], [BAMBALINAS: …], etc.) son datos válidos: aplícalas.
-   ⭐ Las notas «[CUADERNO: …]» son lo que el Director decidió en secreto durante la partida (planes de salida, desenlaces de encargos, qué hace alguien fuera de cámara, hitos). Mandan: pásalas a la sección que les toque, sin perder nada.
-5. El cuaderno guarda ESTADO, no crónica: lo que se ha cerrado se borra (su historia queda en la bitácora). Si deja una consecuencia que sigue pesando (una deuda, una promesa, un enemigo), queda en UNA línea en «Consecuencias vivas».`;
+  const REGLAS_COMUNES = `REGLAS PARA «cuaderno» y «ficha» (se REESCRIBEN COMPLETOS):
+1. Conserva exactamente la estructura Markdown y los encabezados «## …» del documento actual.
+2. Parte del documento actual y aplica solo lo que lo jugado haya cambiado: lo no tocado se conserva íntegro sin pérdidas.
+3. ⛔ Cero invención: solo entra lo jugado o lo ya documentado. Las notas «[CUADERNO: …]» son decisiones secretas del GM y van al Cuaderno.`;
+
   const REGLAS: Record<ParteDelVolcado, string> = {
-    cuaderno: `CUADERNO — además (si una sección tiene otro nombre en el documento actual, aplícalo a su equivalente):
-- «Estado general»: CORTO, como mucho 10 líneas. Calendario, fechas clave y «Ahora»: dónde está ella, con quién, cómo y qué está a punto de pasar. ⛔ Nada de crónica escena a escena aquí: ese detalle va a la bitácora.
-- «La verdad oculta (tramas)»: una subsección por trama abierta, «### TRAMA: Nombre — encargo/secundaria/principal», con tres líneas: **Lo que parece** · **La verdad** (lo que ella aún no sabe) · **Resolución** (cómo acaba bien y cómo mal). Lo cerrado sale de aquí.
-- «Actores»: por PNJ o facción con agenda, «**Nombre** — quiere: … · sabe: … · no sabe: …».
-- «Relojes y fuera de cámara»: relojes como «**Nombre único** — X/Y · lo mueve Z · al llenarse: …». Si ha pasado tiempo de juego (una noche, días de viaje), decide qué han hecho los PNJs y facciones con algo entre manos que no estaban en escena: quién, qué, por qué, a quién dio órdenes y qué sacó. Nada de «sigue investigando». Máximo tres por jornada; conserva solo lo que siga importando. Si un reloj se llena, pasa lo que dice y se quita (su consecuencia va a «Consecuencias vivas» o «Estado general»).
-- «Vínculos»: por PNJ, «**Nombre** — ATR n · VÍN n · CON n — qué aparenta · qué oculta · qué piensa de ella ahora · promesas · confidencias». ATR, VÍN y CON son números de 0 a 10 (ATR puede ser «desea» o «interés» si no hay número) y solo cambian por lo jugado. De aquí salen las barras de la pantalla de PNJs: un PNJ con quien haya relación va aquí aunque no haya cambiado nada.
-- «PNJs menores»: una línea por PNJ secundario con lo que importa (idiomas, qué le enseñó o le debe, cómo la trata).
-- «Secretos vigentes»: «[SECRETO: título | la verdad | se descubre: cómo]». Lo que ella ya ha descubierto se marca «(ya lo sabe: cómo)».
-- «Hilos con vencimiento»: «[HILO: título | vence: cuándo | qué ocurrirá si nadie lo toca]».
-- «Canon de mesa»: reglas o cambios de canon que la jugadora haya acordado en el chat y no estén en su ficha.
-- «Reputación y rumores»: qué se dice de ella y dónde.
-- «Arranques y cortes»: cómo se cerró este tramo y cómo arranca el siguiente (lugar, momento, presentes y qué conviene tirar al empezar).`,
-    ficha: `FICHA VIVA — además:
-- «Nivel, PG y recursos»: nivel, PG al cierre, ranuras o usos gastados que no se han recuperado, agotamiento, heridas, secuelas y dolencias que DUREN.
-- Inventario exacto y por dónde está: «Lo que lleva encima», «Mochila y contenedores» (indica el contenedor), «Guardado en otro sitio» (dónde), «Requisado o en manos ajenas» (quién lo tiene y dónde), «Encargos» (qué hay que hacer y para quién).
-- Lo gastado, consumido o entregado desaparece. Lo devuelto vuelve a su sitio.
-- «Dinero»: saldo final tras lo cobrado, gastado o perdido.
-- «Lista de compras»: lo que ella haya dicho que quiere comprar o reponer.`,
-    memoria: `REGLAS PARA «memoria» (la memoria del proyecto: quién, qué y cómo se juega; viaja al Narrador en cada turno):
-- ⭐ Casi nunca cambia. Devuelve «memoria» como texto VACÍO ("") salvo que lo jugado haya cambiado algo DE FONDO: un acompañante que pasa a ser habitual o deja de serlo, un cambio de premisa o de objetivo del personaje, reglas de ambientación o de tono acordadas en la mesa, una preferencia de juego que la jugadora haya dejado clara.
-- Si cambia, devuélvela ENTERA en Markdown con «### Purpose & context» (con su «Key worldbuilding parameters established:») y «### Tools & resources», copiando tal cual lo que no cambie. ⛔ Sin «Current state»: el estado de la partida vive en el Cuaderno.
-- Como mucho ${TOPE_MEMORIA_PROYECTO_CARACTERES} caracteres. Nada de crónica ni de secretos del Cuaderno: aquí va lo estable.`,
-    bitacora: `REGLAS PARA «bitacora» (una entrada nueva; la jugadora la LEE):
-- ⛔ Nada del cuaderno que ella no sepa: ni verdades ocultas, ni fuera de cámara, ni relojes.
-- Con estos encabezados «### …», en este orden: **Hechos y decisiones** (viñetas, en orden, con los momentos clave y las frases que importan) · **Salud, recursos y secuelas** · **Relaciones** (qué ha cambiado con cada cual) · **Hilos abiertos** · **Progresión** (una línea «[Avance: X/Y hacia Nivel N]» y el hito anotado; un hito no es solo combate: investigación, logro social, avance espiritual, travesía dura, vínculo que cruza un umbral o peligro superado sin pelear) · **Arranque siguiente** (lugar, momento y quién está presente) · **Cambios de canon** (solo si los hubo).
-- En español, sobria y concreta. Sin florituras.`,
-    cronica: `REGLAS PARA «cronica» (relato literario del capítulo y candidatos de ilustración):
-- En «## Relato del Capítulo»: prosa literaria cinematográfica, evocadora e inmersiva (2 a 4 párrafos ricos en detalle sensorial, tensión y diálogo memorable) resumiendo la experiencia de la sesión/capítulo.
-- En «## 🎨 Momentos Candidatos para Ilustración»: exactamente 3 momentos candidatos numerados como «### 1. Acción / Aventura: [Título]», «### 2. Íntimo / Emocional: [Título]», «### 3. Atmósfera / Entorno: [Título]».
-  Para cada uno detalla:
-  - **Momento:** breve descripción de la escena concreta que se captura.
-  - **Encuadre:** plano cinematográfico sugerido (plano general, ángulo contrapicado, primer plano, etc.).
-  - **Paleta:** colores, iluminación, contrastes y ambiente lumínico.
-  - **Prompt:** prompt artístico detallado en inglés optimizado para generación de imagen (estilo ilustración de fantasía D&D, alta definición, cinematográfica, iluminación dramática).`
+    cuaderno: `CUADERNO DEL GM — privado (memoria secreta del GM; NO se cita en narración):
+Conserva exactamente estas 4 secciones:
+- \`## Decisiones fijas de mesa\`: reglas fijas, idioma, acuerdos estables de mesa.
+- \`## Facciones, relojes y semillas ocultas\`: frentes, relojes activos, tramas ocultas y movimientos fuera de cámara.
+- \`## Reparto (estado vivo)\`: tabla Markdown EXACTA con columnas:
+  \`| PNJ | Afinidad (−10 a +10) | Atracción | Estrés (0–5) | Objetivo actual / Notas |\`
+  Actualiza filas existentes y añade nuevos PNJs relevantes que hayan aparecido.
+- \`## Quién sabe qué\`: asimetría de información (qué sabe o ignora cada facción o PNJ sobre el PJ y sus secretos).`,
+    reparto: '',
+    mapa_biblioteca: '',
+    guia_modulo: '',
+    ficha: `FICHA VIVA (solo lo que el PJ sabe o percibe; cero secretos del GM):
+Conserva exactamente estas 5 secciones:
+- \`## Dónde y cuándo\`: Fecha · Bloque, Fase lunar, Lugar, Dónde vive.
+- \`## Salud y condiciones\`: PG, CA, Vel., Perc. pasiva, Heridas y condiciones, Cansancio / Atavismo, Inspiración.
+- \`## Contadores\`: Nivel, recursos/usos de clase, conjuros y especiales actualizados.
+- \`## Inventario\`: Encima (y otras ubicaciones si las hay), dinero final; quita lo gastado o entregado.
+- \`## Objetivos y pendientes\`: Lo que persigue y Punto exacto donde queda el capítulo.`,
+    memoria: '',
+    bitacora: `BITÁCORA (una entrada nueva y breve para este capítulo; la jugadora la LEE):
+- ⛔ Sin secretos del GM, ni fuera de cámara, ni relojes ocultos.
+- Formato sobrio y conciso: número/título del capítulo, fecha en el mundo y resumen breve de los hechos ocurridos y decisiones clave.`,
+    cronica: ''
   };
   const NOMBRE: Record<ParteDelVolcado, string> = {
     cuaderno: '«cuaderno»',
+    reparto: '«reparto»',
+    mapa_biblioteca: '«mapa_biblioteca»',
+    guia_modulo: '«guia_modulo»',
     ficha: '«ficha»',
     bitacora: '«bitacora»',
     memoria: '«memoria»',
@@ -6756,7 +6825,6 @@ ${cronicaSesion}`;
   };
 
   const activeModel = getBackgroundTaskModel();
-  const safetySetting = getStoredSafetyLevel();
 
   const pedir = async (partes: ParteDelVolcado[]): Promise<Partial<Record<ParteDelVolcado, string>>> => {
     const reescritas = partes.filter(x => x === 'cuaderno' || x === 'ficha');
@@ -6768,23 +6836,21 @@ ${partes.length === 1 ? 'Un texto' : `${partes.length} textos`} en Markdown dent
       completa ? '' : ' (Los demás documentos se ponen al día aparte: no los devuelvas.)'
     }
 
-${reescritas.length ? `${REGLAS_COMUNES}\n\n` : ''}${partes.map(x => REGLAS[x]).join('\n\n')}
+${reescritas.length ? `${REGLAS_COMUNES}\n\n` : ''}${partes.map(x => REGLAS[x]).filter(Boolean).join('\n\n')}
 
 RESPONDE SOLO CON ESTE JSON:
 {${partes.map(x => `"${x}": "…"`).join(', ')}}`;
 
     const response = await generateContentWithFailover({
       proposito:
-        (motivo === 'cierre' ? 'Volcado de documentos al cerrar capítulo' : 'Volcado de documentos a mitad de capítulo') +
+        (motivo === 'cierre' ? 'Volcado de los 3 documentos al cerrar capítulo' : 'Volcado de documentos a mitad de capítulo') +
         (completa ? '' : ` (${partes.join(' + ')})`),
       primaryModel: activeModel,
       contents: peticion,
       config: {
         responseMimeType: 'application/json',
         temperature: 0.2,
-        // Documentos enteros: sin margen de salida, el JSON llega cortado.
-        maxOutputTokens: 32000,
-        ...(esModeloAbierto(activeModel) ? {} : { safetySettings: buildSafetySettings(safetySetting) })
+        maxOutputTokens: 24000
       }
     });
 
@@ -6806,18 +6872,14 @@ RESPONDE SOLO CON ESTE JSON:
     return fuera;
   };
 
-  // 1) De una sentada. 2) Lo que falte, por partes y a la vez.
+  // 1) Los 3 documentos de una sentada. 2) Si falta alguno, se pide aparte.
   let errorDeLlamada: unknown = null;
   const intentar = (partes: ParteDelVolcado[]) =>
     pedir(partes).catch(err => {
       errorDeLlamada = errorDeLlamada || err;
       return {} as Partial<Record<ParteDelVolcado, string>>;
     });
-  let res = await intentar(
-    motivo === 'cierre'
-      ? ['cuaderno', 'ficha', 'bitacora', 'cronica', 'memoria']
-      : ['cuaderno', 'ficha', 'bitacora']
-  );
+  let res = await intentar(['cuaderno', 'ficha', 'bitacora']);
   const faltan = (['cuaderno', 'ficha', 'bitacora'] as ParteDelVolcado[]).filter(x => !res[x]);
   let porPartes = false;
   if (faltan.length) {
@@ -6833,18 +6895,21 @@ RESPONDE SOLO CON ESTE JSON:
   const cuaderno = res.cuaderno || '';
   const ficha = res.ficha || '';
   const bitacora = res.bitacora || '';
-  const cronica = res.cronica || undefined;
   if (!cuaderno || !ficha) {
-    // Si ni siquiera hubo respuesta (sin conexión, sin cuota…), ese es el error que importa.
     if (errorDeLlamada && !res.cuaderno && !res.ficha) throw errorDeLlamada;
     throw new Error(
-      `El volcado ha vuelto incompleto${porPartes ? ' incluso por partes' : ''} (falta ${[!cuaderno && 'el Cuaderno', !ficha && 'la Ficha viva']
+      `El volcado ha vuelto incompleto${porPartes ? ' incluso por partes' : ''} (falta ${[!cuaderno && 'el Cuaderno del GM', !ficha && 'la Ficha viva']
         .filter(Boolean)
         .join(' y ')}). No se ha tocado nada: vuelve a intentarlo.`
     );
   }
-  const memoria = memoriaSinEstadoActual(res.memoria || '');
-  return { cuaderno, ficha, bitacora, ...(cronica ? { cronica } : {}), ...(memoria ? { memoria } : {}), leidos: mensajes.length, porPartes };
+  return {
+    cuaderno,
+    ficha,
+    bitacora,
+    leidos: mensajes.length,
+    porPartes
+  };
 }
 
 /**
@@ -7242,9 +7307,9 @@ export interface ConsultaDeMesa {
  */
 const ETIQUETAS_MUERTAS_EN_MESA = /^- \\?`\[(INVENTARIO|BAMBALINAS|RELOJ|FACCI[OÓ]N|PREPARADO|PLAN|MISI[OÓ]N|LUGAR|SITUACI[OÓ]N):/;
 
-const INSTRUCCION_DOC_EN_MESA = `- \`[DOC: ficha | Sección | + línea nueva]\` · \`[DOC: cuaderno | Sección | - texto de la línea a quitar]\` · \`[DOC: ficha | Sección | ~ texto de la línea => línea nueva entera]\` — **✏️ CORRIGE LOS DOCUMENTOS VIVOS**, que es donde vive TODO el estado de esta campaña: en la 🎒 Ficha viva, el inventario por dónde está («Lo que lleva encima», «Mochila y contenedores», «Guardado en otro sitio», «Requisado o en manos ajenas», «Encargos»), el dinero, los PG, las heridas y los recursos; en el 🕯️ Cuaderno, el estado general, las tramas, los actores, los relojes y lo de fuera de cámara, los lugares, los vínculos (ATR/VÍN/CON), los secretos, los hilos, las consecuencias y la reputación. La sección se nombra como en el documento. «+» añade una línea; «-» quita las líneas que contengan ese texto; «~» cambia la línea que contenga el texto por la línea nueva entera. Se aplica al momento, sin IA, y ella puede deshacerlo.
-  - Ejemplos: \`[DOC: ficha | Lo que lleva encima | + Violín de las Moonshae, con su arco]\` · \`[DOC: ficha | Requisado o en manos ajenas | - Diario de viaje]\` · \`[DOC: cuaderno | Vínculos | ~ **Braelin** => **Braelin** — ATR 2 · VÍN 4 · CON 3 — la respeta desde el tejado]\` · \`[DOC: cuaderno | Estado general | ~ Ahora: => Ahora: en alta mar, rumbo a Luskan, sin tierra a la vista]\`
-  - ⭐ Para los ejes de un PNJ (ATR, VÍN, CON), para dónde están, para la mochila, para un reloj o una trama: esto, y no otra etiqueta. Las que había antes para eso ya no se leen.
+const INSTRUCCION_DOC_EN_MESA = `- \`[DOC: ficha | Sección | + línea nueva]\` · \`[DOC: cuaderno | Sección | - texto a quitar]\` · \`[DOC: reparto | Sección | ~ texto => línea nueva]\` · también \`mapa_biblioteca\` y \`guia_modulo\` — **✏️ CORRIGE LOS DOCUMENTOS VIVOS**, donde vive el estado de esta campaña: en la 🎒 Ficha viva (visible en Bitácora: presente del PJ, inventario por ubicación, dinero, PG, heridas, objetivos, compras y carga); y en los 4 documentos privados del GM: 🕯️ Cuaderno del GM, 🎭 Reparto, 🗺️ Mapa de biblioteca y 📘 Guía del módulo. La sección se nombra como en el documento. «+» añade una línea; «-» quita las líneas que contengan ese texto; «~» sustituye la línea que contenga el texto por la línea nueva entera. Se aplica al momento, sin IA, y ella puede deshacerlo.
+  - Ejemplos: \`[DOC: ficha | Lo que lleva encima | + Violín de las Moonshae, con su arco]\` · \`[DOC: reparto | PNJs principales | + **Braelin** — corsario drow...]\` · \`[DOC: cuaderno | Estado general | ~ Ahora: => Ahora: en alta mar, rumbo a Luskan, sin tierra a la vista]\`
+  - ⭐ Para los ejes de un PNJ (ATR, VÍN, CON), para dónde están, para la mochila, para un reloj o una trama: esto, y no otra etiqueta. Para guardar **Preferencias de narración, lore o tono** que la usuaria te pida en este chat, usa \`[MEMORIA: regla o preferencia exacta]\` (van directas a la pestaña **Preferencias**).
 `;
 
 function promptDeMesaConDocumentos(prompt: string): string {
@@ -7420,8 +7485,17 @@ export function construirPromptOOC({
           : '',
         ...(docsDeMesa
           ? [
-              `\n--- 🎒 FICHA VIVA (la ve ella; inventario, dinero, heridas y recursos) — la corriges con [DOC: ficha | …] ---\n${docsDeMesa.ficha.trim()}`,
-              `\n--- 🕯️ CUADERNO DEL GM (ella no lo lee) — lo corriges con [DOC: cuaderno | …] ---\n${docsDeMesa.cuaderno.trim()}`
+              `\n--- 🎒 FICHA VIVA (en Bitácora; inventario, dinero, heridas y recursos) — la corriges con [DOC: ficha | …] ---\n${docsDeMesa.ficha.trim()}`,
+              `\n--- 🕯️ CUADERNO DEL GM (ella no lo lee) — lo corriges con [DOC: cuaderno | …] ---\n${docsDeMesa.cuaderno.trim()}`,
+              ...(docsDeMesa.reparto?.trim()
+                ? [`\n--- 🎭 REPARTO (ella no lo lee) — lo corriges con [DOC: reparto | …] ---\n${docsDeMesa.reparto.trim()}`]
+                : []),
+              ...(docsDeMesa.mapa_biblioteca?.trim()
+                ? [`\n--- 🗺️ MAPA DE LA BIBLIOTECA (ella no lo lee) — lo corriges con [DOC: mapa_biblioteca | …] ---\n${docsDeMesa.mapa_biblioteca.trim()}`]
+                : []),
+              ...(docsDeMesa.guia_modulo?.trim()
+                ? [`\n--- 📘 GUÍA DEL MÓDULO (ella no lo lee) — la corriges con [DOC: guia_modulo | …] ---\n${docsDeMesa.guia_modulo.trim()}`]
+                : [])
             ]
           : [
               `- Dinero actual en panel: ${monedasActuales}`,
@@ -11413,7 +11487,6 @@ export async function generateImageWithFailover({
   // Modelos de imagen de Gemini oficiales vía generateContent (Nano Banana / multimodal)
   const geminiImageModels = [
     'gemini-3.1-flash-lite-image',
-    'gemini-3.1-flash-image',
     'gemini-nano-banana-2.1',
     'gemini-3-pro-image'
   ];
@@ -11423,7 +11496,7 @@ export async function generateImageWithFailover({
     try {
       const ai = getAIClient(apiKey || undefined);
 
-      // Intento 1: Modelos de Gemini Image vía generateContent
+      // Modelos de Gemini Image vía generateContent
       for (const modelName of geminiImageModels) {
         try {
           const genResponse = await ai.models.generateContent({
@@ -11463,28 +11536,6 @@ export async function generateImageWithFailover({
           console.warn(`Modelo ${modelName} no disponible para imagen:`, mErr?.message || mErr);
         }
       }
-
-      // Intento 2: Si los modelos de Gemini fallaron por 404, probar Imagen 3 si estuviera habilitado en Vertex/Cloud
-      try {
-        const response = await ai.models.generateImages({
-          model: 'imagen-3.0-generate',
-          prompt,
-          config: {
-            numberOfImages: 1,
-            outputMimeType: 'image/jpeg',
-            aspectRatio: (aspectRatio as any) || '1:1'
-          }
-        });
-        if (response.generatedImages && response.generatedImages.length > 0) {
-          const img = response.generatedImages[0];
-          const base64 = img?.image?.imageBytes;
-          if (base64) {
-            return `data:image/jpeg;base64,${base64}`;
-          }
-        }
-      } catch (imagenErr: any) {
-        // Fallo silencioso de fallback imagen
-      }
     } catch (err: any) {
       lastError = err;
       const fallo = classifyApiError(err);
@@ -11502,12 +11553,12 @@ export async function generateImageWithFailover({
     const detailStr = String(f.detail || lastError?.message || '');
     if (f.isRateLimit || /free_tier.*limit: 0|resource_exhausted|quota exceeded/i.test(detailStr)) {
       throw new Error(
-        'Tu clave de API de Gemini está en el plan gratuito sin cuota para generación de imágenes (límite 0 de Google para modelos de imagen). En Google AI Studio, la generación de imágenes con IA (gemini-3.1-flash-image / Nano Banana) requiere una clave con facturación habilitada (Pay-as-you-go). Puedes copiar el prompt maestro para usarlo en cualquier generador externo o añadir una clave con facturación en Ajustes.'
+        'Tu clave de API de Gemini está en el plan gratuito sin cuota para generación de imágenes (límite 0 de Google para modelos de imagen). En Google AI Studio, la generación de imágenes con IA (gemini-3.1-flash-lite-image / Nano Banana) requiere una clave con facturación habilitada (Pay-as-you-go). Puedes copiar el prompt maestro para usarlo en cualquier generador externo o añadir una clave con facturación en Ajustes.'
       );
     }
     if (f.isModelMissing || /not found|is not supported for predict/i.test(detailStr)) {
       throw new Error(
-        'Los modelos de generación de imágenes de Gemini (gemini-3.1-flash-lite-image / gemini-3.1-flash-image) no están disponibles con esta clave de Google AI Studio. Verifica los permisos de tu proyecto en aistudio.google.com.'
+        'Los modelos de generación de imágenes de Gemini (gemini-3.1-flash-lite-image / gemini-nano-banana-2.1) no están disponibles con esta clave de Google AI Studio. Verifica los permisos de tu proyecto en aistudio.google.com.'
       );
     }
     if (f.isPermissionDenied) {

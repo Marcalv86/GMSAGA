@@ -73,6 +73,7 @@ export const LocalStorageModal: React.FC<LocalStorageModalProps> = ({
   const [logsList, setLogsList] = useState<LogEntry[]>([]);
   const [logsExported, setLogsExported] = useState(false);
   const [logsCopied, setLogsCopied] = useState(false);
+  const [confirmClearLogs, setConfirmClearLogs] = useState(false);
 
   useEffect(() => {
     if (isOpen && activeTab === 'logs') {
@@ -931,18 +932,35 @@ export const LocalStorageModal: React.FC<LocalStorageModalProps> = ({
                   </button>
 
                   {logsList.length > 0 && (
-                    <button
-                      onClick={() => {
-                        if (window.confirm('¿Vaciar todo el registro de errores?')) {
-                          clearLogs();
-                          setLogsList([]);
-                        }
-                      }}
-                      className="p-1.5 rounded-lg text-xs border border-red-500/30 text-red-600 dark:text-red-400 hover:bg-red-500/10 cursor-pointer"
-                      title="Limpiar registro"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    confirmClearLogs ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={() => {
+                            clearLogs();
+                            setLogsList([]);
+                            setConfirmClearLogs(false);
+                          }}
+                          className="px-2 py-1 rounded-lg text-[11px] font-cinzel font-bold bg-red-600 text-white hover:bg-red-700 cursor-pointer"
+                        >
+                          Confirmar
+                        </button>
+                        <button
+                          onClick={() => setConfirmClearLogs(false)}
+                          className="px-2 py-1 rounded-lg text-[11px] font-cinzel border border-[var(--user-border)] text-[var(--text-secondary)] cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        onClick={() => setConfirmClearLogs(true)}
+                        className="p-1.5 rounded-lg text-xs border border-red-500/30 text-red-600 dark:text-red-400 hover:bg-red-500/10 cursor-pointer"
+                        title="Limpiar registro"
+                        aria-label="Limpiar registro"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )
                   )}
                 </div>
               </div>

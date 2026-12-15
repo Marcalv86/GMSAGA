@@ -5,28 +5,47 @@ import type { DocumentosVivos } from '../types';
 import {
   importarDesdeClaude,
   partirEnSecciones,
-  reemplazarSeccion
+  reemplazarSeccion,
+  textoDocumentoVivo,
+  type ClaveDocumentoEditable
 } from '../utils/documentosVivos';
 
 /*
  * 📚 La vista de los documentos vivos.
  *
- * Se leen como documento y se corrigen a mano con «Editar». Toda edición, a
- * mano o del volcado, guarda la versión anterior, así que «Deshacer» siempre
- * vuelve un paso atrás.
+ * - En «Bitácora» (visible): 🎒 Ficha viva + 📖 Bitácora de sesiones.
+ * - En «Cuaderno GM» (privado): los 4 documentos del GM que piden las instrucciones:
+ *   1) 🕯️ Cuaderno del GM
+ *   2) 🎭 Reparto
+ *   3) 🗺️ Mapa de biblioteca
+ *   4) 📘 Guía del módulo
+ *
+ * Toda edición —a mano o del volcado— guarda la versión anterior, así que
+ * «Deshacer» siempre vuelve un paso atrás.
  */
+
+export interface PayloadImportacionClaude {
+  cuaderno?: string;
+  reparto?: string;
+  mapa_biblioteca?: string;
+  guia_modulo?: string;
+  ficha?: string;
+  bitacora?: string;
+  memoria?: string;
+}
 
 const fechaCorta = (t?: number) =>
   t ? new Date(t).toLocaleString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
 
 const Documento: React.FC<{
   titulo: string;
+  subtitulo?: string;
   texto: string;
   versiones: number;
   ultimaVersion?: string;
   onGuardar: (texto: string) => Promise<void> | void;
   onDeshacer: () => Promise<void> | void;
-}> = ({ titulo, texto, versiones, ultimaVersion, onGuardar, onDeshacer }) => {
+}> = ({ titulo, subtitulo, texto, versiones, ultimaVersion, onGuardar, onDeshacer }) => {
   const [editando, setEditando] = useState(false);
   const [borrador, setBorrador] = useState(texto);
   const [confirmarDeshacer, setConfirmarDeshacer] = useState(false);
@@ -52,8 +71,13 @@ const Documento: React.FC<{
 
   return (
     <section className="rounded-xl border border-[var(--glass-border)] bg-[var(--surface)] shadow-xs overflow-hidden">
-      <header className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-[var(--glass-border)] bg-[var(--surface-soft)]">
-        <h3 className="font-cinzel font-bold text-sm text-[var(--accent)] m-0 truncate">{titulo}</h3>
+      <header className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-[var(--glass-border)] bg-[var(--surface-soft)]">
+        <div className="min-w-0">
+          <h3 className="font-cinzel font-bold text-sm text-[var(--accent)] m-0 truncate">{titulo}</h3>
+          {subtitulo && (
+            <p className="m-0 mt-0.5 text-[11px] text-[var(--text-secondary)] truncate">{subtitulo}</p>
+          )}
+        </div>
         <div className="flex items-center gap-1.5 shrink-0">
           {!editando && versiones > 0 && (
             confirmarDeshacer ? (
@@ -70,7 +94,7 @@ const Documento: React.FC<{
                 <button
                   onClick={() => setConfirmarDeshacer(false)}
                   className="min-h-[36px] px-2 rounded-lg text-[var(--text-secondary)] text-[11px] cursor-pointer"
-                  aria-label="Cancelar"
+                  aria-label="Cancelar deshacer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -78,7 +102,7 @@ const Documento: React.FC<{
             ) : (
               <button
                 onClick={() => setConfirmarDeshacer(true)}
-                aria-label="Deshacer"
+                aria-label={`Deshacer cambios en ${titulo}`}
                 title={`Vuelve a la versión anterior${ultimaVersion ? ` (${ultimaVersion})` : ''}. Quedan ${versiones} guardadas.`}
                 className="min-h-[36px] min-w-[36px] px-2 rounded-lg border border-[var(--glass-border)] text-[var(--text-secondary)] hover:text-[var(--accent)] hover:border-[var(--accent)] flex items-center justify-center cursor-pointer"
               >
@@ -90,16 +114,16 @@ const Documento: React.FC<{
             <>
               <button
                 onClick={guardar}
-                aria-label="Guardar"
-                title="Guardar"
+                aria-label={`Guardar ${titulo}`}
+                title="Guardar cambios"
                 className="min-h-[36px] min-w-[36px] px-2 rounded-lg bg-[var(--accent)] text-[var(--on-accent)] flex items-center justify-center cursor-pointer"
               >
                 <Check className="w-4 h-4" />
               </button>
               <button
                 onClick={() => setEditando(false)}
-                aria-label="Cancelar"
-                title="Cancelar"
+                aria-label="Cancelar edición"
+                title="Cancelar edición"
                 className="min-h-[36px] min-w-[36px] px-2 rounded-lg border border-[var(--glass-border)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -108,7 +132,7 @@ const Documento: React.FC<{
           ) : (
             <button
               onClick={() => empezar()}
-              aria-label="Editar"
+              aria-label={`Editar ${titulo}`}
               title={seccionActiva !== null ? `Editar «${secciones[seccionActiva].titulo}»` : 'Editar el documento entero'}
               className="min-h-[36px] min-w-[36px] px-2 rounded-lg border border-[var(--glass-border)] text-[var(--text-secondary)] hover:text-[var(--accent)] hover:border-[var(--accent)] flex items-center justify-center cursor-pointer"
             >
@@ -123,7 +147,7 @@ const Documento: React.FC<{
           value={borrador}
           onChange={e => setBorrador(e.target.value)}
           spellCheck={false}
-          className="w-full min-h-[60vh] p-3 sm:p-4 bg-[var(--bg-color)] text-[var(--text-primary)] font-mono text-xs sm:text-sm leading-relaxed outline-none resize-y"
+          className="w-full min-h-[55vh] p-3 sm:p-4 bg-[var(--bg-color)] text-[var(--text-primary)] font-mono text-xs sm:text-sm leading-relaxed outline-none resize-y"
         />
       ) : secciones.length === 0 ? (
         <div className="p-4 text-xs text-[var(--text-secondary)] italic">Documento vacío.</div>
@@ -137,6 +161,7 @@ const Documento: React.FC<{
                 <button
                   type="button"
                   onClick={() => setAbierta(abiertaEsta ? null : idx)}
+                  aria-expanded={abiertaEsta}
                   className="w-full min-h-[44px] px-3 sm:px-4 py-2.5 flex items-center gap-2 text-left cursor-pointer hover:bg-[var(--glass)] transition-colors"
                 >
                   {abiertaEsta ? (
@@ -182,7 +207,6 @@ const Documento: React.FC<{
 const POR_TEMPORADA = 10;
 
 const Bitacora: React.FC<{ docs: DocumentosVivos }> = ({ docs }) => {
-  // Capítulos en orden de aparición (varias partes de un capítulo cuentan como uno).
   const capitulos: string[] = [];
   for (const e of docs.bitacora) if (!capitulos.includes(e.chatId)) capitulos.push(e.chatId);
   const temporadaDe = (chatId: string) => Math.floor(capitulos.indexOf(chatId) / POR_TEMPORADA) + 1;
@@ -192,9 +216,9 @@ const Bitacora: React.FC<{ docs: DocumentosVivos }> = ({ docs }) => {
   const [temporadas, setTemporadas] = useState<Set<number>>(new Set([ultimaTemporada]));
   if (!entradas.length) {
     return (
-      <section className="rounded-xl border border-dashed border-[var(--glass-border)] px-4 py-3 text-xs text-[var(--text-secondary)]">
-        📖 <strong className="font-cinzel text-[var(--accent)]">Bitácora</strong> — todavía vacía. Se escribe sola al
-        cerrar cada capítulo (o con «Volcar ahora»).
+      <section className="rounded-xl border border-dashed border-[var(--glass-border)] px-4 py-4 text-xs text-[var(--text-secondary)] leading-relaxed">
+        📖 <strong className="font-cinzel text-[var(--accent)]">Bitácora de sesiones</strong> — todavía vacía. Se
+        escribe sola al cerrar cada capítulo (o pulsando «Volcar» cuando quieras guardar un avance intermedio).
       </section>
     );
   }
@@ -222,6 +246,7 @@ const Bitacora: React.FC<{ docs: DocumentosVivos }> = ({ docs }) => {
           <li key={e.id}>
             <button
               onClick={() => setAbierta(abiertaEsta ? null : e.id)}
+              aria-expanded={abiertaEsta}
               className="w-full min-h-[44px] px-3 sm:px-4 py-2 flex items-center gap-2 text-left cursor-pointer hover:bg-[var(--glass)]"
             >
               {abiertaEsta ? <ChevronDown className="w-4 h-4 shrink-0" /> : <ChevronRight className="w-4 h-4 shrink-0" />}
@@ -240,8 +265,8 @@ const Bitacora: React.FC<{ docs: DocumentosVivos }> = ({ docs }) => {
 
   return (
     <section className="rounded-xl border border-[var(--glass-border)] bg-[var(--surface)] shadow-xs overflow-hidden">
-      <header className="px-3 sm:px-4 py-2 border-b border-[var(--glass-border)] bg-[var(--surface-soft)]">
-        <h3 className="font-cinzel font-bold text-sm text-[var(--accent)] m-0">📖 Bitácora</h3>
+      <header className="px-3 sm:px-4 py-2.5 border-b border-[var(--glass-border)] bg-[var(--surface-soft)]">
+        <h3 className="font-cinzel font-bold text-sm text-[var(--accent)] m-0">📖 Bitácora de sesiones</h3>
       </header>
       {conTemporadas
         ? grupos.map(g => {
@@ -274,27 +299,37 @@ const Bitacora: React.FC<{ docs: DocumentosVivos }> = ({ docs }) => {
 };
 
 /*
- * 📥 IMPORTAR DESDE CLAUDE. Dos cajas, el Cuaderno y la Bitácora del proyecto
- * de Claude, y un avance de lo que va a pasar antes de hacerlo. Sin IA.
+ * 📥 IMPORTAR DESDE CLAUDE. Permite pegar cualquiera de los documentos vivos
+ * (Cuaderno, Reparto, Mapa de biblioteca, Guía del módulo, Ficha viva, Bitácora)
+ * y la memoria/preferencias del proyecto. Sin IA y con deshacer.
  */
 export const ImportarDesdeClaude: React.FC<{
   docs: DocumentosVivos;
-  onImportar: (pegado: { cuaderno: string; bitacora: string; memoria: string }) => Promise<string[]> | string[];
+  onImportar: (pegado: PayloadImportacionClaude) => Promise<string[]> | string[];
   onCerrar: () => void;
   /** Dentro de otra ventana que ya lleva título. */
   sinTitulo?: boolean;
 }> = ({ docs, onImportar, onCerrar, sinTitulo }) => {
   const [cuaderno, setCuaderno] = useState('');
+  const [ficha, setFicha] = useState('');
   const [bitacora, setBitacora] = useState('');
   const [memoria, setMemoria] = useState('');
   const [hecho, setHecho] = useState<string[] | null>(null);
   const [trabajando, setTrabajando] = useState(false);
+
+  const hayDocs = Boolean(cuaderno.trim() || ficha.trim() || bitacora.trim());
   const avance = [
-    ...(cuaderno.trim() || bitacora.trim() ? importarDesdeClaude(docs, { cuaderno, bitacora }).resumen : []),
-    ...(memoria.trim() ? [`🧭 Memoria del proyecto: ${memoria.trim().length.toLocaleString('es-ES')} caracteres`] : [])
+    ...(hayDocs
+      ? importarDesdeClaude(docs, {
+          cuaderno,
+          ficha,
+          bitacora
+        }).resumen
+      : []),
+    ...(memoria.trim() ? [`🧭 Preferencias / Memoria: ${memoria.trim().length.toLocaleString('es-ES')} caracteres`] : [])
   ];
   const caja =
-    'w-full min-h-[120px] p-2.5 rounded-lg border border-[var(--glass-border)] bg-[var(--bg-color)] text-[var(--text-primary)] font-mono text-[11px] sm:text-xs leading-relaxed outline-none focus:border-[var(--accent)] resize-y';
+    'w-full min-h-[110px] p-2.5 rounded-lg border border-[var(--glass-border)] bg-[var(--bg-color)] text-[var(--text-primary)] font-mono text-[11px] sm:text-xs leading-relaxed outline-none focus:border-[var(--accent)] resize-y';
 
   if (hecho) {
     return (
@@ -306,8 +341,8 @@ export const ImportarDesdeClaude: React.FC<{
           ))}
         </ul>
         <p className="m-0 text-[11px] text-[var(--text-secondary)]">
-          PNJs, tramas, lugares y giros ya se han puesto al día. Si algo no te cuadra, «Deshacer» en el Cuaderno o la Ficha
-          vuelve atrás.
+          Los documentos seleccionados ya están guardados. Si algo no te cuadra, el botón Deshacer en cada documento
+          vuelve a la versión anterior.
         </p>
         <button
           onClick={onCerrar}
@@ -325,36 +360,40 @@ export const ImportarDesdeClaude: React.FC<{
     >
       <header className="flex items-start justify-between gap-2">
         <div>
-          {!sinTitulo && <h3 className="m-0 font-cinzel font-bold text-sm text-[var(--accent)]">📥 Importar desde Claude</h3>}
+          {!sinTitulo && <h3 className="m-0 font-cinzel font-bold text-sm text-[var(--accent)]">📥 Importar documentos vivos</h3>}
           <p className="m-0 mt-1 text-[11px] sm:text-xs text-[var(--text-secondary)] leading-relaxed">
-            Pega tus documentos y la memoria del proyecto de Claude (rellena solo lo que quieras). Mejor en Markdown (en el documento, exportar o descargar como .md);
-            si pegas el texto tal cual, la app reconoce los títulos igualmente. El inventario y el estado del PJ del Cuaderno
-            pasan solos a la Ficha viva, y la Bitácora se trocea en una entrada por sesión.
+            Pega tus documentos Markdown (Cuaderno del GM, Ficha viva, Bitácora o Preferencias). Rellena solo los que quieras sustituir.
           </p>
         </div>
         {!sinTitulo && (
-        <button
-          onClick={onCerrar}
-          aria-label="Cerrar"
-          title="Cerrar"
-          className="shrink-0 min-h-[32px] min-w-[32px] rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
-        >
-          <X className="w-4 h-4" />
-        </button>
+          <button
+            onClick={onCerrar}
+            aria-label="Cerrar importador"
+            title="Cerrar"
+            className="shrink-0 min-h-[32px] min-w-[32px] rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
         )}
       </header>
-      <label className="flex flex-col gap-1">
-        <span className="font-cinzel font-bold text-xs text-[var(--text-primary)]">🕯️ Cuaderno del GM</span>
-        <textarea value={cuaderno} onChange={e => setCuaderno(e.target.value)} spellCheck={false} className={caja} placeholder="# Cuaderno GM…" />
-      </label>
-      <label className="flex flex-col gap-1">
-        <span className="font-cinzel font-bold text-xs text-[var(--text-primary)]">📖 Bitácora</span>
-        <textarea value={bitacora} onChange={e => setBitacora(e.target.value)} spellCheck={false} className={caja} placeholder="# Bitácora…" />
-      </label>
-      <label className="flex flex-col gap-1">
-        <span className="font-cinzel font-bold text-xs text-[var(--text-primary)]">🧭 Memoria del proyecto</span>
-        <textarea value={memoria} onChange={e => setMemoria(e.target.value)} spellCheck={false} className={caja} placeholder="Purpose & context…" />
-      </label>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <label className="flex flex-col gap-1">
+          <span className="font-cinzel font-bold text-xs text-[var(--text-primary)]">🕯️ Cuaderno del GM — privado</span>
+          <textarea value={cuaderno} onChange={e => setCuaderno(e.target.value)} spellCheck={false} className={caja} placeholder="# CUADERNO DEL GM — privado…" />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="font-cinzel font-bold text-xs text-[var(--text-primary)]">🎒 Ficha viva</span>
+          <textarea value={ficha} onChange={e => setFicha(e.target.value)} spellCheck={false} className={caja} placeholder="# FICHA VIVA…" />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="font-cinzel font-bold text-xs text-[var(--text-primary)]">📖 Bitácora</span>
+          <textarea value={bitacora} onChange={e => setBitacora(e.target.value)} spellCheck={false} className={caja} placeholder="# BITÁCORA…" />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="font-cinzel font-bold text-xs text-[var(--text-primary)]">🧭 Preferencias / Memoria</span>
+          <textarea value={memoria} onChange={e => setMemoria(e.target.value)} spellCheck={false} className={caja} placeholder="Preferencias o notas de mesa…" />
+        </label>
+      </div>
       {avance.length > 0 && (
         <div className="rounded-lg bg-[var(--surface-soft)] border border-[var(--glass-border)] px-3 py-2 text-[11px] sm:text-xs text-[var(--text-primary)]">
           <div className="font-cinzel font-bold text-[var(--accent)] mb-1">👀 Esto es lo que va a entrar</div>
@@ -363,11 +402,6 @@ export const ImportarDesdeClaude: React.FC<{
               <li key={a}>{a}</li>
             ))}
           </ul>
-          <p className="m-0 mt-1.5 text-[var(--text-secondary)]">
-            {cuaderno.trim() ? 'El Cuaderno actual se sustituye (con deshacer). ' : ''}
-            {bitacora.trim() ? 'Las entradas que ya haya escrito la app se conservan. ' : ''}
-            {memoria.trim() ? 'La memoria del proyecto se sustituye.' : ''}
-          </p>
         </div>
       )}
       <div className="flex justify-end gap-2">
@@ -382,7 +416,14 @@ export const ImportarDesdeClaude: React.FC<{
           onClick={async () => {
             setTrabajando(true);
             try {
-              setHecho(await onImportar({ cuaderno, bitacora, memoria }));
+              setHecho(
+                await onImportar({
+                  cuaderno,
+                  ficha,
+                  bitacora,
+                  memoria
+                })
+              );
             } finally {
               setTrabajando(false);
             }
@@ -399,72 +440,29 @@ export const ImportarDesdeClaude: React.FC<{
 export const DocumentosVivosPanel: React.FC<{
   docs: DocumentosVivos;
   cual: 'ficha' | 'cuaderno' | 'bitacora';
-  onGuardar: (cual: 'ficha' | 'cuaderno', texto: string) => Promise<void> | void;
-  onDeshacer: (cual: 'ficha' | 'cuaderno') => Promise<void> | void;
+  pjName?: string;
+  onGuardar: (cual: ClaveDocumentoEditable, texto: string) => Promise<void> | void;
+  onDeshacer: (cual: ClaveDocumentoEditable) => Promise<void> | void;
   onVolcarAhora?: () => void;
   onSembrarCuaderno?: () => void;
-  onImportarDesdeClaude?: (pegado: { cuaderno: string; bitacora: string; memoria: string }) => Promise<string[]> | string[];
-}> = ({ docs, cual, onGuardar, onDeshacer, onVolcarAhora, onSembrarCuaderno, onImportarDesdeClaude }) => {
+  onImportarDesdeClaude?: (pegado: PayloadImportacionClaude) => Promise<string[]> | string[];
+}> = ({ docs, cual, pjName, onGuardar, onDeshacer, onVolcarAhora, onSembrarCuaderno, onImportarDesdeClaude }) => {
   const [confirmarSembrar, setConfirmarSembrar] = useState(false);
   const [importando, setImportando] = useState(false);
+  const [bitacoraSubTab, setBitacoraSubTab] = useState<'ficha' | 'sesiones'>('ficha');
 
-  if (cual === 'bitacora') {
-    return (
-      <div className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)] px-1">
-          <span title="Se pone al día sola al cerrar capítulo.">
-            🕰️ {docs.actualizadoEl ? fechaCorta(docs.actualizadoEl) : 'Sin actualizar todavía'}
-          </span>
-          <span className="flex items-center gap-1.5 shrink-0">
-            {onImportarDesdeClaude && (
-              <button
-                onClick={() => setImportando(v => !v)}
-                aria-label="Importar desde Claude"
-                aria-pressed={importando}
-                title="Importar desde Claude: pega el Cuaderno y la Bitácora de tu proyecto de Claude (sin IA)."
-                className={`min-h-[36px] min-w-[36px] px-2 rounded-lg border flex items-center justify-center cursor-pointer text-base leading-none ${
-                  importando ? 'border-[var(--accent)] bg-[var(--accent)]/10' : 'border-[var(--glass-border)] hover:border-[var(--accent)]'
-                }`}
-              >
-                📥
-              </button>
-            )}
-            {onVolcarAhora && (
-              <button
-                onClick={onVolcarAhora}
-                className="min-h-[36px] px-2.5 rounded-lg border border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--on-accent)] text-[11px] font-cinzel font-bold flex items-center gap-1 cursor-pointer shrink-0"
-                title="Volcar ahora: pone al día los documentos con lo jugado en el capítulo actual, sin cerrarlo."
-                aria-label="Volcar ahora"
-              >
-                <Save className="w-4 h-4" />
-                Volcar
-              </button>
-            )}
-          </span>
-        </div>
-        {importando && onImportarDesdeClaude && (
-          <ImportarDesdeClaude docs={docs} onImportar={onImportarDesdeClaude} onCerrar={() => setImportando(false)} />
-        )}
-        <Bitacora docs={docs} />
-      </div>
-    );
-  }
-
-  const versiones = docs.versiones?.[cual] || [];
-  const ultima = versiones[versiones.length - 1];
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)] px-1">
-        <span title="Se pone al día sola al cerrar capítulo.">
-          🕰️ {docs.actualizadoEl ? fechaCorta(docs.actualizadoEl) : 'Sin actualizar todavía'}
-        </span>
-        <span className="flex items-center gap-1.5 shrink-0">
+  const barraAcciones = (mostrarSembrar: boolean) => (
+    <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)] px-1">
+      <span title="Se pone al día sola al cerrar capítulo o con «Volcar».">
+        🕰️ {docs.actualizadoEl ? fechaCorta(docs.actualizadoEl) : 'Sin actualizar todavía'}
+      </span>
+      <span className="flex items-center gap-1.5 shrink-0">
         {onImportarDesdeClaude && (
           <button
             onClick={() => setImportando(v => !v)}
-            aria-label="Importar desde Claude"
+            aria-label="Importar documentos vivos"
             aria-pressed={importando}
-            title="Importar desde Claude: pega el Cuaderno y la Bitácora de tu proyecto de Claude (sin IA)."
+            title="Importar documentos Markdown (Cuaderno, Ficha viva, Bitácora) sin IA."
             className={`min-h-[36px] min-w-[36px] px-2 rounded-lg border flex items-center justify-center cursor-pointer text-base leading-none ${
               importando ? 'border-[var(--accent)] bg-[var(--accent)]/10' : 'border-[var(--glass-border)] hover:border-[var(--accent)]'
             }`}
@@ -472,7 +470,7 @@ export const DocumentosVivosPanel: React.FC<{
             📥
           </button>
         )}
-        {cual === 'cuaderno' && onSembrarCuaderno && (
+        {mostrarSembrar && onSembrarCuaderno && (
           confirmarSembrar ? (
             <button
               onClick={() => {
@@ -500,28 +498,134 @@ export const DocumentosVivosPanel: React.FC<{
           <button
             onClick={onVolcarAhora}
             className="min-h-[36px] px-2.5 rounded-lg border border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--on-accent)] text-[11px] font-cinzel font-bold flex items-center gap-1 cursor-pointer shrink-0"
-            title="Volcar ahora: pone al día los documentos con lo jugado en el capítulo actual, sin cerrarlo."
+            title="Volcar ahora: pone al día Cuaderno del GM, Ficha viva y Bitácora con lo jugado en el capítulo actual."
             aria-label="Volcar ahora"
           >
             <Save className="w-4 h-4" />
             Volcar
           </button>
         )}
-        </span>
+      </span>
+    </div>
+  );
+
+  // 📖 Pestaña BITÁCORA: Ficha viva + Bitácora
+  if (cual === 'bitacora') {
+    const versionesFicha = docs.versiones?.ficha || [];
+    const ultimaFicha = versionesFicha[versionesFicha.length - 1];
+    const numSesiones = docs.bitacora?.length || 0;
+
+    return (
+      <div className="flex flex-col gap-3">
+        {barraAcciones(false)}
+        {importando && onImportarDesdeClaude && (
+          <ImportarDesdeClaude docs={docs} onImportar={onImportarDesdeClaude} onCerrar={() => setImportando(false)} />
+        )}
+
+        <div
+          role="tablist"
+          aria-label="Documentos de Bitácora"
+          className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[var(--surface-soft)] border border-[var(--glass-border)]"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={bitacoraSubTab === 'ficha'}
+            onClick={() => setBitacoraSubTab('ficha')}
+            className={`min-h-[40px] px-3 py-2 rounded-lg font-cinzel text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              bitacoraSubTab === 'ficha'
+                ? 'bg-[var(--accent)] text-[var(--on-accent)] shadow-xs'
+                : 'text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--glass)]'
+            }`}
+          >
+            <span aria-hidden>🎒</span>
+            <span>Ficha viva</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={bitacoraSubTab === 'sesiones'}
+            onClick={() => setBitacoraSubTab('sesiones')}
+            className={`min-h-[40px] px-3 py-2 rounded-lg font-cinzel text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              bitacoraSubTab === 'sesiones'
+                ? 'bg-[var(--accent)] text-[var(--on-accent)] shadow-xs'
+                : 'text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--glass)]'
+            }`}
+          >
+            <span aria-hidden>📖</span>
+            <span>Bitácora</span>
+            {numSesiones > 0 && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-black/15 dark:bg-white/15">
+                {numSesiones}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {bitacoraSubTab === 'ficha' ? (
+          <Documento
+            key="ficha"
+            titulo="🎒 Ficha viva"
+            subtitulo="Dónde y cuándo, salud y condiciones, contadores, inventario y objetivos (solo lo que el PJ sabe o percibe)."
+            texto={textoDocumentoVivo(docs, 'ficha', pjName)}
+            versiones={versionesFicha.length}
+            ultimaVersion={ultimaFicha ? `${ultimaFicha.motivo}, ${fechaCorta(ultimaFicha.fecha)}` : undefined}
+            onGuardar={t => onGuardar('ficha', t)}
+            onDeshacer={() => onDeshacer('ficha')}
+          />
+        ) : (
+          <Bitacora docs={docs} />
+        )}
       </div>
+    );
+  }
+
+  // 🕯️ Pestaña CUADERNO DEL GM — privado (documento único con tabla viva de Reparto)
+  if (cual === 'cuaderno') {
+    const versiones = docs.versiones?.cuaderno || [];
+    const ultima = versiones[versiones.length - 1];
+    const texto = textoDocumentoVivo(docs, 'cuaderno', pjName);
+
+    return (
+      <div className="flex flex-col gap-3">
+        {barraAcciones(true)}
+        {importando && onImportarDesdeClaude && (
+          <ImportarDesdeClaude docs={docs} onImportar={onImportarDesdeClaude} onCerrar={() => setImportando(false)} />
+        )}
+
+        <Documento
+          key="cuaderno"
+          titulo="🕯️ Cuaderno del GM — privado"
+          subtitulo="Decisiones fijas de mesa, facciones/relojes/semillas ocultas, tabla de Reparto (estado vivo) y Quién sabe qué."
+          texto={texto}
+          versiones={versiones.length}
+          ultimaVersion={ultima ? `${ultima.motivo}, ${fechaCorta(ultima.fecha)}` : undefined}
+          onGuardar={t => onGuardar('cuaderno', t)}
+          onDeshacer={() => onDeshacer('cuaderno')}
+        />
+      </div>
+    );
+  }
+
+  // Fallback directo para 'ficha'
+  const versiones = docs.versiones?.ficha || [];
+  const ultima = versiones[versiones.length - 1];
+  return (
+    <div className="flex flex-col gap-3">
+      {barraAcciones(false)}
       {importando && onImportarDesdeClaude && (
         <ImportarDesdeClaude docs={docs} onImportar={onImportarDesdeClaude} onCerrar={() => setImportando(false)} />
       )}
       <Documento
-        key={cual}
-        titulo={cual === 'ficha' ? '🎒 Ficha viva' : '🕯️ Cuaderno del GM'}
-        texto={docs[cual]}
+        key="ficha"
+        titulo="🎒 Ficha viva"
+        texto={textoDocumentoVivo(docs, 'ficha', pjName)}
         versiones={versiones.length}
         ultimaVersion={ultima ? `${ultima.motivo}, ${fechaCorta(ultima.fecha)}` : undefined}
-        onGuardar={t => onGuardar(cual as any, t)}
-        onDeshacer={() => onDeshacer(cual as any)}
+        onGuardar={t => onGuardar('ficha', t)}
+        onDeshacer={() => onDeshacer('ficha')}
       />
-      {cual === 'ficha' && <Bitacora docs={docs} />}
+      <Bitacora docs={docs} />
     </div>
   );
 };

@@ -33,32 +33,35 @@ export const VERSIONES_GUARDADAS = 10;
  * cerrado que sigue pesando y cómo se arranca la próxima vez.
  */
 export const SECCIONES_CUADERNO = [
-  'Estado general',
-  'La verdad oculta (tramas)',
-  'Actores',
-  'Relojes y fuera de cámara',
-  'Lugares clave',
-  'Tono y límites',
-  'PNJs menores',
-  'Vínculos',
-  'Secretos vigentes',
-  'Hilos con vencimiento',
-  'Canon de mesa',
-  'Semillas',
-  'Consecuencias vivas',
-  'Reputación y rumores',
-  'Arranques y cortes'
+  'Decisiones fijas de mesa',
+  'Facciones, relojes y semillas ocultas',
+  'Reparto (estado vivo)',
+  'Quién sabe qué'
+] as const;
+
+export const SECCIONES_REPARTO = [
+  'PNJs principales',
+  'Relaciones entre PNJs',
+  'Diarios de vínculo',
+  'PNJs nuevos (matrices)'
+] as const;
+
+export const SECCIONES_MAPA_BIBLIOTECA = [
+  'Documentos y compendios',
+  'Imágenes, retratos y mapas'
+] as const;
+
+export const SECCIONES_GUIA_MODULO = [
+  'Módulo activo y adaptación al PJ',
+  'Villanos, secretos y calendario del antagonista'
 ] as const;
 
 export const SECCIONES_FICHA = [
-  'Nivel, PG y recursos',
-  'Dinero',
-  'Lo que lleva encima',
-  'Mochila y contenedores',
-  'Guardado en otro sitio',
-  'Requisado o en manos ajenas',
-  'Encargos',
-  'Lista de compras'
+  'Dónde y cuándo',
+  'Salud y condiciones',
+  'Contadores',
+  'Inventario',
+  'Objetivos y pendientes'
 ] as const;
 
 export const SECCIONES_CRONICA = [
@@ -66,20 +69,102 @@ export const SECCIONES_CRONICA = [
   'Candidatos para Ilustración'
 ] as const;
 
+export type ClaveDocumentoGM = 'cuaderno' | 'reparto' | 'mapa_biblioteca' | 'guia_modulo';
+export type ClaveDocumentoEditable = ClaveDocumentoGM | 'ficha' | 'cronica';
+
 const plantilla = (titulo: string, secciones: readonly string[]) =>
   `# ${titulo}\n\n${secciones.map(s => `## ${s}\n- (vacío)`).join('\n\n')}\n`;
 
-export const plantillaCuaderno = (pj?: string) =>
-  plantilla(`Cuaderno del GM${pj ? ` — ${pj}` : ''}`, SECCIONES_CUADERNO);
+export const plantillaCuaderno = (_pj?: string) =>
+  `# CUADERNO DEL GM — privado
+
+*Memoria secreta del GM. No se muestra ni se cita en la narración; se actualiza completo en cada «fin de capítulo».*
+
+## Decisiones fijas de mesa
+- (vacío)
+
+## Facciones, relojes y semillas ocultas
+- (vacío)
+
+## Reparto (estado vivo)
+| PNJ | Afinidad (−10 a +10) | Atracción | Estrés (0–5) | Objetivo actual / Notas |
+|---|---|---|---|---|
+
+## Quién sabe qué
+- (vacío)
+`;
+
+export const plantillaReparto = (pj?: string) =>
+  plantilla(`Reparto${pj ? ` — ${pj}` : ''}`, SECCIONES_REPARTO);
+
+export const plantillaMapaBiblioteca = (pj?: string) =>
+  plantilla(`Mapa de la biblioteca${pj ? ` — ${pj}` : ''}`, SECCIONES_MAPA_BIBLIOTECA);
+
+export const plantillaGuiaModulo = (pj?: string) =>
+  plantilla(`Guía del módulo${pj ? ` — ${pj}` : ''}`, SECCIONES_GUIA_MODULO);
 
 export const plantillaFicha = (pj?: string) =>
-  plantilla(`Ficha viva${pj ? ` — ${pj}` : ''}`, SECCIONES_FICHA);
+  `# FICHA VIVA${pj ? ` — ${pj}` : ''}
+
+*Estado actual del PJ (solo lo que el PJ sabe o percibe). El GM lo entrega actualizado y completo en cada «fin de capítulo».*
+
+## Dónde y cuándo
+- **Fecha:** (por definir) · **Bloque:** —
+- **Fase lunar:** —
+- **Lugar:** —
+- **Dónde vive:** —
+
+## Salud y condiciones
+- **PG:** — · **CA:** — · **Vel.:** — · **Perc. pasiva:** —
+- **Heridas y condiciones:** —
+- **Cansancio / Atavismo:** 0 / 6
+- **Inspiración:** No
+
+## Contadores
+- **Nivel:** —
+- **Recursos / usos:** —
+
+## Inventario
+- **Encima:** (vacío)
+
+## Objetivos y pendientes
+- **Lo que persigue:** (vacío)
+- **Punto exacto:** Capítulo 1 por abrir.
+`;
 
 export const plantillaCronica = (pj?: string) =>
   plantilla(`Crónica Viva${pj ? ` — ${pj}` : ''}`, SECCIONES_CRONICA);
 
+/** Devuelve el contenido actual de un documento vivo o su plantilla inicial si todavía no se ha creado. */
+export function textoDocumentoVivo(docs: DocumentosVivos, cual: ClaveDocumentoEditable, pj?: string): string {
+  const actual = docs[cual];
+  if (typeof actual === 'string' && actual.trim()) return actual;
+  switch (cual) {
+    case 'reparto':
+      return plantillaReparto(pj);
+    case 'mapa_biblioteca':
+      return plantillaMapaBiblioteca(pj);
+    case 'guia_modulo':
+      return plantillaGuiaModulo(pj);
+    case 'ficha':
+      return plantillaFicha(pj);
+    case 'cronica':
+      return plantillaCronica(pj);
+    default:
+      return plantillaCuaderno(pj);
+  }
+}
+
 export const hayDocumentosVivos = (mem?: Memory | null): boolean =>
-  Boolean(mem?.documentos_vivos && (mem.documentos_vivos.cuaderno || mem.documentos_vivos.ficha || mem.documentos_vivos.cronica));
+  Boolean(
+    mem?.documentos_vivos &&
+      (mem.documentos_vivos.cuaderno ||
+        mem.documentos_vivos.reparto ||
+        mem.documentos_vivos.mapa_biblioteca ||
+        mem.documentos_vivos.guia_modulo ||
+        mem.documentos_vivos.ficha ||
+        mem.documentos_vivos.cronica)
+  );
 
 // ---------------------------------------------------------------- migración
 
@@ -153,33 +238,6 @@ export function migrarADocumentosVivos(mem: Memory | undefined, ahora = Date.now
         }${m.loSupo ? ' (ella ya lo sabe)' : ''}`
     );
 
-  const lugares = (mem?.locations || [])
-    .slice(0, 25)
-    .map(l => `**${linea(l.name)}**${l.desc ? ` — ${linea(l.desc).slice(0, 200)}` : ''}`);
-
-  const vinculos = (mem?.npcs || [])
-    .filter(
-      n =>
-        n.aparenta || n.oculta || n.atraccion || typeof n.vin === 'number' || typeof n.con === 'number' ||
-        n.promesas?.length || n.confidencias?.length || n.impresionActual
-    )
-    .map(n => {
-      const ejes = [
-        n.atraccion ? `ATR ${n.atraccion}` : '',
-        typeof n.atr === 'number' && !n.atraccion ? `ATR ${Math.round(n.atr / 2)}` : '',
-        typeof n.vin === 'number' ? `VÍN ${Math.round(n.vin / 2)}` : '',
-        typeof n.con === 'number' ? `CON ${Math.round(n.con / 2)}` : ''
-      ].filter(Boolean);
-      const extra = [
-        n.aparenta ? `aparenta: ${linea(n.aparenta)}` : '',
-        n.oculta ? `oculta: ${linea(n.oculta)}` : '',
-        n.impresionActual ? `piensa de ella: ${linea(n.impresionActual)}` : '',
-        n.promesas?.length ? `promesas: ${n.promesas.map(linea).join('; ')}` : '',
-        n.confidencias?.length ? `confidencias: ${n.confidencias.map(linea).join('; ')}` : ''
-      ].filter(Boolean);
-      return `**${linea(n.name)}**${ejes.length ? ` (${ejes.join(' · ')})` : ''}${extra.length ? ` — ${extra.join(' · ')}` : ''}`;
-    });
-
   const descubiertos = (mem?.gm_secrets || [])
     .filter(s => s.revelado)
     .map(s => `**${linea(s.titulo)}** — ${linea(s.secreto)}${s.revelado?.como ? ` (lo supo: ${linea(s.revelado.como)})` : ''}`);
@@ -202,72 +260,96 @@ export function migrarADocumentosVivos(mem: Memory | undefined, ahora = Date.now
         }${c.deLaJugadora ? ' · la pidió ella' : ''}`
     );
 
+  const decisiones: string[] = [];
+  if (mem?.memory_edits?.length) {
+    decisiones.push(...mem.memory_edits.map(e => linea(e.text)).filter(Boolean));
+  }
+
+  const faccionesRelojes: string[] = [...actores, ...relojes, ...fuera, ...tramas, ...semillas];
+
+  const filasReparto = (mem?.npcs || [])
+    .filter(n => n?.name?.trim())
+    .map(n => {
+      const af = typeof n.vin === 'number' ? Math.round((n.vin - 10)) : 0;
+      const atr = n.atraccion || '—';
+      const nota = [n.aparenta, n.oculta, n.impresionActual, n.notes].map(linea).filter(Boolean).join(' · ') || '—';
+      return `| ${linea(n.name)} | ${af} | ${atr} | 0 | ${nota.replace(/\|/g, '/')} |`;
+    });
+
+  const tablaReparto = [
+    '| PNJ | Afinidad (−10 a +10) | Atracción | Estrés (0–5) | Objetivo actual / Notas |',
+    '|---|---|---|---|---|',
+    ...filasReparto
+  ].join('\n');
+
+  const quienSabe = [...descubiertos, ...estado.slice(0, 6)];
+
   const cuaderno = [
-    `# Cuaderno del GM${pj ? ` — ${pj}` : ''}`,
-    seccion('Estado general', estado),
-    seccion('La verdad oculta (tramas)', tramas),
-    seccion('Actores', actores),
-    seccion('Relojes y fuera de cámara', [...relojes, ...fuera]),
-    seccion('Lugares clave', lugares),
-    seccion('Tono y límites', []),
-    seccion('PNJs menores', []),
-    seccion('Vínculos', vinculos),
-    seccion('Secretos vigentes', descubiertos),
-    seccion('Hilos con vencimiento', []),
-    seccion('Canon de mesa', []),
-    seccion('Semillas', semillas),
-    seccion('Consecuencias vivas', []),
-    seccion('Reputación y rumores', []),
-    seccion('Arranques y cortes', [])
+    `# CUADERNO DEL GM — privado`,
+    `*Memoria secreta del GM. No se muestra ni se cita en la narración; se actualiza completo en cada «fin de capítulo».*`,
+    seccion('Decisiones fijas de mesa', decisiones),
+    seccion('Facciones, relojes y semillas ocultas', faccionesRelojes),
+    `## Reparto (estado vivo)\n${tablaReparto}`,
+    seccion('Quién sabe qué', quienSabe)
   ].join('\n\n');
 
   // ---- Ficha viva
   const inventario = (pc?.inventory || []).filter(i => i && i.name && !i.eliminado && !(i.quantity === 0 && !i.deMision));
   const requisado = inventario.filter(i => i.enPoderDe);
   const suyo = inventario.filter(i => !i.enPoderDe);
-  const encargos = suyo.filter(i => i.deMision && !i.resuelto);
-  const resto = suyo.filter(i => !i.deMision || i.resuelto);
-  const encima = resto.filter(i => i.equipped);
-  const mochila = resto.filter(i => !i.equipped);
+  const encima = suyo.filter(i => i.equipped);
+  const resto = suyo.filter(i => !i.equipped);
 
   const monedas = pc?.currencies;
   const dinero = monedas
     ? [
-        [monedas.pp, 'PP'],
-        [monedas.gp, 'PO'],
-        [monedas.ep, 'PE'],
-        [monedas.sp, 'PA'],
-        [monedas.cp, 'PC']
+        [monedas.pp, 'pp'],
+        [monedas.gp, 'po'],
+        [monedas.ep, 'pe'],
+        [monedas.sp, 'pa'],
+        [monedas.cp, 'pc']
       ]
         .filter(([n]) => typeof n === 'number' && (n as number) > 0)
         .map(([n, u]) => `${n} ${u}`)
     : [];
 
-  const estadoPj = [
-    ...(pc?.level ? [`Nivel ${linea(String(pc.level))}`] : []),
-    ...(typeof pc?.maxHp === 'number' ? [`PG ${typeof pc.hp === 'number' ? pc.hp : pc.maxHp}/${pc.maxHp}`] : []),
-    ...(pc?.conditions || []).map(c => `Condición: ${linea(c)}`),
-    ...(typeof pc?.agotamiento === 'number' && pc.agotamiento > 0 ? [`Agotamiento: nivel ${pc.agotamiento}`] : []),
-    ...(pc?.dolencias || []).map(d => `Dolencia: ${linea(d.nombre)}`)
+  const saludLineas = [
+    `**PG:** ${typeof pc?.hp === 'number' ? pc.hp : '—'}/${typeof pc?.maxHp === 'number' ? pc.maxHp : '—'} · **CA:** ${typeof pc?.ac === 'number' ? pc.ac : '—'}`,
+    `**Heridas y condiciones:** ${pc?.conditions?.length ? pc.conditions.map(linea).join(', ') : '—'}`,
+    `**Cansancio / Atavismo:** ${typeof pc?.agotamiento === 'number' ? pc.agotamiento : 0} / 6`,
+    `**Inspiración:** No`
   ];
 
+  const contadoresLineas = [
+    `**Nivel:** ${pc?.level ? linea(String(pc.level)) : '—'}`
+  ];
+
+  const inventarioLineas: string[] = [];
+  const listaEncima = [...encima, ...resto].map(lineaDeObjeto);
+  if (dinero.length) listaEncima.push(dinero.join(', '));
+  if (listaEncima.length) {
+    inventarioLineas.push(`**Encima:** ${listaEncima.join(', ')}`);
+  }
+  for (const r of requisado) {
+    inventarioLineas.push(`**Requisado:** ${lineaDeObjeto(r)} — lo tiene ${linea(r.enPoderDe)}${r.dondeEsta ? `, en ${linea(r.dondeEsta)}` : ''}`);
+  }
+
   const ficha = [
-    `# Ficha viva${pj ? ` — ${pj}` : ''}`,
-    `> Los PG del momento los lleva el HUD turno a turno; aquí queda cómo está al último volcado.`,
-    seccion('Nivel, PG y recursos', estadoPj),
-    seccion('Dinero', dinero.length ? [dinero.join(' · ')] : []),
-    seccion('Lo que lleva encima', encima.map(lineaDeObjeto)),
-    seccion('Mochila y contenedores', mochila.map(lineaDeObjeto)),
-    seccion('Guardado en otro sitio', []),
-    seccion(
-      'Requisado o en manos ajenas',
-      requisado.map(i => `${lineaDeObjeto(i)} — lo tiene **${linea(i.enPoderDe)}**${i.dondeEsta ? `, en ${linea(i.dondeEsta)}` : ''}`)
-    ),
-    seccion(
-      'Encargos',
-      encargos.map(i => `${lineaDeObjeto(i)}${i.encargo ? ` — encargo: ${linea(i.encargo)}` : ''}${i.origen ? ` (de ${linea(i.origen)})` : ''}`)
-    ),
-    seccion('Lista de compras', [])
+    `# FICHA VIVA${pj ? ` — ${pj}` : ''}`,
+    `*Estado actual del PJ (solo lo que el PJ sabe o percibe). El GM lo entrega actualizado y completo en cada «fin de capítulo».*`,
+    seccion('Dónde y cuándo', [
+      '**Fecha:** (por definir) · **Bloque:** —',
+      '**Fase lunar:** —',
+      '**Lugar:** —',
+      '**Dónde vive:** —'
+    ]),
+    seccion('Salud y condiciones', saludLineas),
+    seccion('Contadores', contadoresLineas),
+    seccion('Inventario', inventarioLineas),
+    seccion('Objetivos y pendientes', [
+      '**Lo que persigue:** (vacío)',
+      '**Punto exacto:** Capítulo 1 por abrir.'
+    ])
   ].join('\n\n');
 
   return {
@@ -292,41 +374,61 @@ const conVersion = (previas: VersionDeDocumento[] | undefined, texto: string, mo
  */
 export function reescribirDocumentos(
   docs: DocumentosVivos,
-  cambios: { cuaderno?: string; ficha?: string; cronica?: string; ilustracionesCandidatas?: IlustracionCandidata[] },
+  cambios: {
+    cuaderno?: string;
+    reparto?: string;
+    mapa_biblioteca?: string;
+    guia_modulo?: string;
+    ficha?: string;
+    cronica?: string;
+    ilustracionesCandidatas?: IlustracionCandidata[];
+  },
   motivo: string,
   ahora = Date.now()
 ): DocumentosVivos {
-  const versiones = docs.versiones || { cuaderno: [], ficha: [], cronica: [] };
-  const nuevoCuaderno = cambios.cuaderno?.trim() ? cambios.cuaderno.trim() : undefined;
-  const nuevaFicha = cambios.ficha?.trim() ? cambios.ficha.trim() : undefined;
-  const nuevaCronica = cambios.cronica?.trim() ? cambios.cronica.trim() : undefined;
-  const cambiaCuaderno = nuevoCuaderno !== undefined && nuevoCuaderno !== docs.cuaderno;
-  const cambiaFicha = nuevaFicha !== undefined && nuevaFicha !== docs.ficha;
-  const cambiaCronica = nuevaCronica !== undefined && nuevaCronica !== docs.cronica;
-  const ilustraciones = cambios.ilustracionesCandidatas !== undefined ? cambios.ilustracionesCandidatas : docs.ilustracionesCandidatas;
+  const versiones = docs.versiones || { cuaderno: [], reparto: [], mapa_biblioteca: [], guia_modulo: [], ficha: [], cronica: [] };
+  const claves: ClaveDocumentoEditable[] = ['cuaderno', 'reparto', 'mapa_biblioteca', 'guia_modulo', 'ficha', 'cronica'];
+  const nextDocs: DocumentosVivos = { ...docs };
+  const nextVersiones = {
+    cuaderno: versiones.cuaderno || [],
+    reparto: versiones.reparto || [],
+    mapa_biblioteca: versiones.mapa_biblioteca || [],
+    guia_modulo: versiones.guia_modulo || [],
+    ficha: versiones.ficha || [],
+    cronica: versiones.cronica || []
+  };
+  let huboCambio = false;
+
+  for (const clave of claves) {
+    const nuevo = cambios[clave]?.trim() ? cambios[clave]!.trim() : undefined;
+    const anterior = docs[clave];
+    if (nuevo !== undefined && nuevo !== anterior) {
+      (nextDocs as any)[clave] = nuevo;
+      if (anterior && anterior.trim()) {
+        nextVersiones[clave] = conVersion(nextVersiones[clave], anterior, motivo, ahora);
+      }
+      huboCambio = true;
+    }
+  }
+
+  if (cambios.ilustracionesCandidatas !== undefined) {
+    nextDocs.ilustracionesCandidatas = cambios.ilustracionesCandidatas;
+  }
 
   return {
-    ...docs,
-    cuaderno: cambiaCuaderno ? nuevoCuaderno! : docs.cuaderno,
-    ficha: cambiaFicha ? nuevaFicha! : docs.ficha,
-    cronica: cambiaCronica ? nuevaCronica! : docs.cronica,
-    ilustracionesCandidatas: ilustraciones,
-    versiones: {
-      cuaderno: cambiaCuaderno ? conVersion(versiones.cuaderno, docs.cuaderno, motivo, ahora) : (versiones.cuaderno || []),
-      ficha: cambiaFicha ? conVersion(versiones.ficha, docs.ficha, motivo, ahora) : (versiones.ficha || []),
-      cronica: cambiaCronica && docs.cronica ? conVersion(versiones.cronica, docs.cronica, motivo, ahora) : (versiones.cronica || [])
-    },
-    actualizadoEl: cambiaCuaderno || cambiaFicha || cambiaCronica ? ahora : docs.actualizadoEl
+    ...nextDocs,
+    versiones: nextVersiones,
+    actualizadoEl: huboCambio ? ahora : docs.actualizadoEl
   };
 }
 
-/** Vuelve a la última versión guardada de un documento. La actual pasa a ser la última versión. */
+/** Vuelve a la última versión guardada de un documento. */
 export function deshacerDocumento(
   docs: DocumentosVivos,
-  cual: 'cuaderno' | 'ficha' | 'cronica',
+  cual: ClaveDocumentoEditable,
   ahora = Date.now()
 ): DocumentosVivos | null {
-  const versiones = docs.versiones || { cuaderno: [], ficha: [], cronica: [] };
+  const versiones = docs.versiones || { cuaderno: [], reparto: [], mapa_biblioteca: [], guia_modulo: [], ficha: [], cronica: [] };
   const lista = versiones[cual] || [];
   if (!lista.length) return null;
   const anterior = lista[lista.length - 1];
@@ -411,18 +513,35 @@ export function anotarEnBitacora(
 
 // ---------------------------------------------------------------- comprobaciones
 
-/** Las secciones `## ...` de un documento y cuántas entradas `- ` tiene cada una. */
+/** Las secciones `## ...` de un documento y cuántas entradas (`- ` o filas de tabla) tiene cada una. */
 export function contarEntradas(doc: string): Record<string, number> {
   const fuera: Record<string, number> = {};
   let actual = '';
+  let enTabla = false;
+  let vioSeparadorTabla = false;
   for (const l of (doc || '').split('\n')) {
     const h = l.match(/^##\s+(.+?)\s*$/);
     if (h) {
       actual = h[1];
       fuera[actual] = 0;
+      enTabla = false;
+      vioSeparadorTabla = false;
       continue;
     }
-    if (actual && /^\s*[-*]\s+/.test(l) && !/^\s*[-*]\s+\(vac[ií]o\)\s*$/i.test(l)) fuera[actual]++;
+    if (!actual) continue;
+    const t = l.trim();
+    if (/^\|.+\|$/.test(t)) {
+      if (/^\|[\s:-]+(?:\|[\s:-]+)+\|$/.test(t)) {
+        enTabla = true;
+        vioSeparadorTabla = true;
+      } else if (enTabla && vioSeparadorTabla) {
+        fuera[actual]++;
+      }
+      continue;
+    }
+    enTabla = false;
+    vioSeparadorTabla = false;
+    if (/^\s*[-*]\s+/.test(l) && !/^\s*[-*]\s+\(vac[ií]o\)\s*$/i.test(l)) fuera[actual]++;
   }
   return fuera;
 }
@@ -480,15 +599,14 @@ export function bloqueDocumentosParaNarrador(docs: DocumentosVivos): string {
   const ultima = docs.bitacora[docs.bitacora.length - 1];
   return `
 ### 📚 DOCUMENTOS VIVOS DE LA CAMPAÑA — mandan sobre tu memoria
-Son el estado de la partida **al último volcado**. Lo que se haya jugado después está en este chat, y **lo del chat manda** si se contradicen: el documento se pone al día al cerrar el capítulo.
-- ⛔ Estos documentos NO los actualizas tú desde el chat: **no emitas** \`[INVENTARIO:]\`, \`[VÍNCULO:]\`, \`[MISIÓN:]\`, \`[PLAN:]\`, \`[BAMBALINAS:]\`, \`[RELOJ:]\`, \`[FACCIÓN:]\` ni \`[PREPARADO:]\`. Lleva lo que cambie en la cabeza; se vuelca de una sentada al cerrar el capítulo, y de ahí salen también las fichas de PNJs, lugares y tramas.
-- 🕯️ Lo que decidas en secreto y deba sobrevivir al cierre (el plan de salida de un PNJ, el desenlace de un encargo, qué hace alguien fuera de cámara, un hito) déjalo en una nota \`[CUADERNO: …]\` al final del turno: ella no la ve y el volcado la coloca en su sección. Lo que no esté escrito en el chat, se pierde al cerrar.
-- ✅ Consúltalos antes de afirmar un dato concreto: si no está aquí, ni en su ficha, ni en los documentos del proyecto, ni en este chat, no lo inventes.
+Estado de la partida al último cierre/volcado (si algo cambió en este chat, manda este chat).
+- ⛔ No emitas micro-etiquetas de inventario/vínculo turno a turno; los 3 documentos se actualizan al cerrar capítulo o al pulsar Volcar.
+- 🕯️ Si decides algo secreto en este turno que deba sobrevivir al cierre, añádelo al final con \`[CUADERNO: …]\`.
 
-#### 🕯️ CUADERNO DEL GM (⛔ ella NO lo lee: no lo narres, no lo insinúes, no lo cuentes sin una vía jugada)
+#### 🕯️ CUADERNO DEL GM — privado (⛔ no mostrar ni citar en narración)
 ${docs.cuaderno.trim()}
 
-#### 🎒 FICHA VIVA (ella la ve y la puede corregir; lo que no esté aquí ni en su ficha, no lo lleva)
+#### 🎒 FICHA VIVA (visible para la jugadora)
 ${docs.ficha.trim()}
 ${
   ultima
@@ -1101,7 +1219,7 @@ export function sembrarSeccionesVacias(cuaderno: string, sembrado: string): { cu
  * anterior para deshacer.
  */
 export interface CambioDeDocumento {
-  cual: 'cuaderno' | 'ficha';
+  cual: 'cuaderno' | 'reparto' | 'mapa_biblioteca' | 'guia_modulo' | 'ficha';
   seccion: string;
   op: '+' | '-' | '~';
   texto: string;
@@ -1117,7 +1235,17 @@ export function leerCambiosDeDocumento(texto: string): CambioDeDocumento[] {
   let m: RegExpExecArray | null;
   while ((m = DOC_RE.exec(texto)) !== null) {
     const doc = plegar(m[1]);
-    const cual = /cuaderno|gm/.test(doc) ? 'cuaderno' : /ficha/.test(doc) ? 'ficha' : null;
+    const cual: CambioDeDocumento['cual'] | null = /reparto|pnj/.test(doc)
+      ? 'reparto'
+      : /mapa|biblioteca/.test(doc)
+        ? 'mapa_biblioteca'
+        : /guia|modulo/.test(doc)
+          ? 'guia_modulo'
+          : /cuaderno|gm/.test(doc)
+            ? 'cuaderno'
+            : /ficha/.test(doc)
+              ? 'ficha'
+              : null;
     if (!cual) continue;
     const op = m[3] as '+' | '-' | '~';
     const cuerpo = m[4].trim();
@@ -1315,13 +1443,20 @@ export interface ResultadoDeImportacion {
 
 export function importarDesdeClaude(
   docs: DocumentosVivos,
-  pegado: { cuaderno?: string; bitacora?: string },
+  pegado: {
+    cuaderno?: string;
+    reparto?: string;
+    mapa_biblioteca?: string;
+    guia_modulo?: string;
+    ficha?: string;
+    bitacora?: string;
+  },
   ahora = Date.now()
 ): ResultadoDeImportacion {
   const resumen: string[] = [];
   let fuera = docs;
 
-  // ---- Cuaderno (y lo que de él va a la Ficha viva)
+  // ---- Cuaderno (y lo que de él va a la Ficha viva si no se pegó Ficha aparte)
   const md = aMarkdownDeClaude(pegado.cuaderno || '', 'cuaderno');
   if (md) {
     const { preambulo, secciones } = partirEnSecciones(md);
@@ -1339,17 +1474,11 @@ export function importarDesdeClaude(
       const porDefecto = inventario ? 'Lo que lleva encima' : 'Nivel, PG y recursos';
       for (const l of s.bloque.split('\n').slice(1)) {
         const t = limpiarLinea(l);
-        // Las notas de funcionamiento del proyecto de Claude no son equipo.
         if (!t || /pregunta de mesa|vive en el cuaderno/i.test(t)) continue;
         const destino = destinoDeLinea(l, porDefecto);
         aLaFicha.set(destino, [...(aLaFicha.get(destino) || []), l]);
       }
     }
-    /*
-     * Las etiquetas que el Cuaderno de Claude va dejando en «Estado general»
-     * («[VÍNCULO: …]», «[SECRETO: …]», «[HILO: …]») se llevan a su sección, en
-     * el orden en que están: así las barras de los PNJs salen con el último valor.
-     */
     const DESTINO_DE_ETIQUETA: [RegExp, RegExp][] = [
       [/^\[\s*V[IÍ]NCULO\s*:/i, /v[ií]nculo/i],
       [/^\[\s*SECRETO\s*:/i, /secreto/i],
@@ -1372,13 +1501,29 @@ export function importarDesdeClaude(
     const movidasDeSitio = [...extra.values()].reduce((n, l) => n + l.length, 0);
     const finales = limpias.map((b, i) => (extra.has(i) ? `${b.replace(/\s+$/, '')}\n${extra.get(i)!.join('\n')}` : b));
     const cuaderno = [preambulo.trim(), ...finales].filter(Boolean).join('\n\n') + '\n';
-    const ficha = aLaFicha.size ? repartirEnFicha(docs.ficha, aLaFicha) : docs.ficha;
+    const ficha = !pegado.ficha?.trim() && aLaFicha.size ? repartirEnFicha(docs.ficha, aLaFicha) : docs.ficha;
     fuera = reescribirDocumentos(fuera, { cuaderno, ficha }, 'Importado desde Claude', ahora);
     resumen.push(`🕯️ Cuaderno: ${quedan.length} secciones${movidasDeSitio ? ` · ${movidasDeSitio} etiquetas llevadas a su sección` : ''}`);
-    if (movidas.length) {
+    if (!pegado.ficha?.trim() && movidas.length) {
       const lineas = [...aLaFicha.values()].reduce((n, l) => n + l.length, 0);
       resumen.push(`🎒 Ficha viva: ${lineas} líneas desde «${movidas.join('» y «')}»`);
     }
+  }
+
+  // ---- Reparto, Mapa de biblioteca, Guía del módulo y Ficha viva directa
+  const extrasDirectos: { campo: 'reparto' | 'mapa_biblioteca' | 'guia_modulo' | 'ficha'; etiqueta: string }[] = [
+    { campo: 'reparto', etiqueta: '🎭 Reparto' },
+    { campo: 'mapa_biblioteca', etiqueta: '🗺️ Mapa de biblioteca' },
+    { campo: 'guia_modulo', etiqueta: '📘 Guía del módulo' },
+    { campo: 'ficha', etiqueta: '🎒 Ficha viva' }
+  ];
+  for (const { campo, etiqueta } of extrasDirectos) {
+    const bruto = (pegado[campo] || '').trim();
+    if (!bruto) continue;
+    const formateado = aMarkdownDeClaude(bruto, 'cuaderno');
+    fuera = reescribirDocumentos(fuera, { [campo]: formateado }, 'Importado desde Claude', ahora);
+    const nSec = partirEnSecciones(formateado).secciones.length;
+    resumen.push(`${etiqueta}: ${nSec > 0 ? `${nSec} secciones` : `${formateado.length.toLocaleString('es-ES')} caracteres`}`);
   }
 
   // ---- Bitácora: una entrada por sesión, delante de las que ya haya escrito la app
@@ -1390,7 +1535,6 @@ export function importarDesdeClaude(
       chatId: `importada_${i}`,
       capitulo: s.capitulo,
       texto: s.texto,
-      // En orden, y todas antes de lo jugado en la app.
       fecha: Math.min(ahora, ...propias.map(e => e.fecha)) - (sesiones.length - i) * 1000
     }));
     fuera = { ...fuera, bitacora: [...importadas, ...propias] };
@@ -1416,16 +1560,30 @@ export function aMarkdownDeMemoria(texto: string): string {
 }
 
 /**
- * 📥 Todo lo pegado desde Claude, aplicado a la memoria: el Cuaderno y la
- * Bitácora (con lo que va a la Ficha viva) y la memoria del proyecto. Devuelve
- * la memoria nueva y el resumen para enseñar.
+ * 📥 Todo lo pegado desde Claude, aplicado a la memoria: los 4 documentos del GM,
+ * la Ficha viva, la Bitácora y la memoria/preferencias del proyecto.
  */
 export function aplicarImportacionDeClaude(
   mem: Memory,
-  pegado: { cuaderno?: string; bitacora?: string; memoria?: string }
+  pegado: {
+    cuaderno?: string;
+    reparto?: string;
+    mapa_biblioteca?: string;
+    guia_modulo?: string;
+    ficha?: string;
+    bitacora?: string;
+    memoria?: string;
+  }
 ): { memoria: Memory; resumen: string[] } {
   const docs = mem.documentos_vivos || migrarADocumentosVivos(mem);
-  const hayDocs = Boolean((pegado.cuaderno || '').trim() || (pegado.bitacora || '').trim());
+  const hayDocs = Boolean(
+    (pegado.cuaderno || '').trim() ||
+      (pegado.reparto || '').trim() ||
+      (pegado.mapa_biblioteca || '').trim() ||
+      (pegado.guia_modulo || '').trim() ||
+      (pegado.ficha || '').trim() ||
+      (pegado.bitacora || '').trim()
+  );
   const memoriaNueva = aMarkdownDeMemoria(pegado.memoria || '');
   const importado = hayDocs ? importarDesdeClaude(docs, pegado) : null;
   const conDocs = importado ? sincronizarFichasConDocumentos({ ...mem, documentos_vivos: importado.docs }) : mem;
@@ -1433,7 +1591,7 @@ export function aplicarImportacionDeClaude(
     memoria: memoriaNueva ? { ...conDocs, raw_project_memory: memoriaNueva } : conDocs,
     resumen: [
       ...(importado?.resumen || []),
-      ...(memoriaNueva ? [`🧭 Memoria del proyecto: ${memoriaNueva.length.toLocaleString('es-ES')} caracteres`] : [])
+      ...(memoriaNueva ? [`⭐ Preferencias / Memoria: ${memoriaNueva.length.toLocaleString('es-ES')} caracteres`] : [])
     ]
   };
 }
