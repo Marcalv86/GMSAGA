@@ -199,7 +199,7 @@ export async function writeCampaignToDisk(
   chats: Chat[],
   files: ProjectFile[],
   targetFileName?: string
-): Promise<{ written: boolean; fileName?: string; reason?: 'no-folder' | 'no-permission' | 'error' | 'incompleta' }> {
+): Promise<{ written: boolean; fileName?: string; reason?: 'no-folder' | 'no-permission' | 'folder-missing' | 'error' | 'incompleta' }> {
   const miTurno = escrituraEnCurso.then(
     () => escribirCampanaAhora(project, chats, files, targetFileName),
     () => escribirCampanaAhora(project, chats, files, targetFileName)
@@ -213,7 +213,7 @@ async function escribirCampanaAhora(
   chats: Chat[],
   files: ProjectFile[],
   targetFileName?: string
-): Promise<{ written: boolean; fileName?: string; reason?: 'no-folder' | 'no-permission' | 'error' | 'incompleta' }> {
+): Promise<{ written: boolean; fileName?: string; reason?: 'no-folder' | 'no-permission' | 'folder-missing' | 'error' | 'incompleta' }> {
   const handle = await readHandle();
   if (!handle) return { written: false, reason: 'no-folder' };
 
@@ -336,7 +336,19 @@ async function escribirCampanaAhora(
     }
 
     return { written: true, fileName };
-  } catch (err) {
+  } catch (err: any) {
+    const esCarpetaAusente =
+      err?.name === 'NotFoundError' ||
+      /requested file or directory could not be found/i.test(String(err?.message || err || ''));
+    if (esCarpetaAusente) {
+      logError(
+        'storage',
+        'La carpeta local vinculada ya no existe o se movió',
+        new Error('Vuelve a elegir una carpeta en el botón Guardar (almacenamiento local).'),
+        { projectName: project.name }
+      );
+      return { written: false, reason: 'folder-missing' };
+    }
     logError('storage', 'Falló el guardado de la campaña en la carpeta', err, {
       projectName: project.name
     });

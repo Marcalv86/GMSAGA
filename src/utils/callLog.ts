@@ -439,60 +439,74 @@ export function usoDeDocumentos(llamadas: LlamadaRegistrada[]): UsoDeDocumento[]
 }
 
 export interface PresionDelMinuto {
-  /** Fichas gastadas en los últimos 60 s, clave por clave (índice 0 = clave 1). */
+  /** Fichas gastadas en los últimos 60 s en este modelo, clave por clave (índice 0 = clave 1). */
   porClave: number[];
   /** Lo que lleva la clave MÁS DESCARGADA: es donde va a caer el próximo turno. */
   menor: number;
   /** Lo que lleva la más cargada, para saber si queda margen de verdad o solo en una. */
   mayor: number;
-  /** Llamadas contadas. Cero significa «un minuto entero sin pedir nada». */
+  /** Llamadas contadas en los últimos 60 s para este modelo. */
   llamadas: number;
+  /** Segundos aproximados hasta que caduque la llamada más antigua de la clave más libre (0 si está limpia). */
+  esperaSegundos: number;
 }
 
 /**
- * Cuánta cuota por minuto queda gastada AHORA MISMO.
+ * Cuánta cuota por minuto queda gastada AHORA MISMO en este modelo.
  *
- * La barra de tokens comparaba el tamaño de UN turno contra las 250.000 fichas
- * del minuto, y son cosas distintas: el límite de Google es una ventana móvil
- * de sesenta segundos sobre TODO lo que se le pide, no un tope por envío. Con
- * esa cuenta, tres turnos seguidos de 90.000 fichas salían al 36% cada uno
- * —verde, tranquilo— y el tercero se comía un 429, porque entre los tres
- * sumaban 270.000 en menos de un minuto.
- *
- * Aquí se suma lo gastado de verdad en los últimos sesenta segundos, y se
- * reparte por clave, porque cada clave es un proyecto de Google distinto y
- * lleva su propio contador. Solo cuenta el mismo modelo: los límites son por
- * modelo, así que lo que gasten las tareas de fondo en Flash Lite no le quita
- * nada al que narra.
- *
- * Lo que importa para saber si el turno va a pasar no es la media ni la suma,
- * es el MENOR: la aplicación rota claves al saturarse, así que el envío acaba
- * en la más libre. Solo se bloquea de verdad cuando no queda ninguna con sitio.
+ * En Google AI Studio cada modelo tiene su propio cupo de tokens por minuto
+ * (15.000 TPM independientes para Gemma 4 31B y para Gemma 4 26B A4B).
+ * Además, los intentos rechazados por 429 no consumen TPM y no deben inflar
+ * la barra en falso.
  */
-export function presionDelMinuto(_modelo: string, totalClaves: number): PresionDelMinuto {
+export function presionDelMinuto(modelo: string, totalClaves: number): PresionDelMinuto {
   const claves = Math.max(1, totalClaves);
   const porClave = new Array<number>(claves).fill(0);
-  const desde = Date.now() - 60_000;
+  const masAntiguaPorClave = new Array<number>(claves).fill(Infinity);
+  const ahora = Date.now();
+  const desde = ahora - 60_000;
   let llamadas = 0;
 
   for (const l of getLlamadas()) {
     const t = Date.parse(l.inicio);
     if (!Number.isFinite(t) || t < desde) continue;
-    // La cuota de tokens de entrada en la capa gratuita de Google AI Studio
-    // (generate_content_free_tier_input_token_count) es global por proyecto/clave,
-    // por lo que las tareas de fondo (Flash Lite) también consumen cuota de esa clave.
-    // Una llamada fallida también consumió cuota: Google la contó al recibirla.
+    // Filtrar por modelo: los 15k TPM de Gemma 4 31B y 26B A4B son independientes.
+    if (modelo && l.modelo && l.modelo !== modelo) continue;
+    // Una llamada fallida sin fichas reales devueltas por Google (503, 429, 403 o corte de red)
+    // fue rechazada antes de entrar al cubo de TPM y no debe inflar la barra con estimaciones.
+    if (l.estado === 'fallo' && l.fichasEntrada === undefined) {
+      continue;
+    }
+    if (
+      l.estado === 'fallo' &&
+      /429|503|unavailable|quota|resource_exhausted|rate.?limit|por minuto|saturad/i.test(l.detalle || '')
+    ) {
+      continue;
+    }
     const fichas = l.fichasEntrada ?? fichasAproximadas(l.caracteresEnviados) ?? 0;
     if (!fichas) continue;
     const i = Math.min(claves - 1, Math.max(0, (l.claveN || 1) - 1));
     porClave[i] += fichas;
+    if (t < masAntiguaPorClave[i]) masAntiguaPorClave[i] = t;
     llamadas++;
   }
 
+  let idxMenor = 0;
+  for (let i = 1; i < claves; i++) {
+    if (porClave[i] < porClave[idxMenor]) idxMenor = i;
+  }
+
+  const masAntigua = masAntiguaPorClave[idxMenor];
+  const esperaSegundos =
+    porClave[idxMenor] > 0 && Number.isFinite(masAntigua)
+      ? Math.max(1, Math.ceil((masAntigua + 60_000 - ahora) / 1000))
+      : 0;
+
   return {
     porClave,
-    menor: Math.min(...porClave),
+    menor: porClave[idxMenor],
     mayor: Math.max(...porClave),
-    llamadas
+    llamadas,
+    esperaSegundos
   };
 }

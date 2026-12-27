@@ -64,7 +64,7 @@ export const ContextUsageWidget: React.FC<{
    */
   const [, setLatido] = useState(0);
   useEffect(() => {
-    const id = setInterval(() => setLatido(v => v + 1), 5000);
+    const id = setInterval(() => setLatido(v => v + 1), 1500);
     const onSettingsChange = () => {
       setLatido(v => v + 1);
     };
@@ -226,22 +226,26 @@ export const ContextUsageWidget: React.FC<{
   const topeMinutoReal = TOPE_TOKENS_POR_MINUTO;
   const avisoMinutoReal = AVISO_TOKENS_POR_MINUTO;
   const percentage = Math.min(100, (proyectado / MAX_TOKENS) * 100);
-  const pasadaDeCuota = proyectado >= topeMinutoReal;
-  const cercaDeCuota = !pasadaDeCuota && proyectado >= avisoMinutoReal;
+  /** El turno POR SÍ SOLO supera el límite de 15k TPM (problema estructural). */
+  const turnoDemasiadoGrande = tokensMostrados >= topeMinutoReal;
+  /** El turno cabe de sobra, pero los envíos recientes llenaron la ventana de 60 s (pausa temporal). */
+  const minutoCaliente = !turnoDemasiadoGrande && proyectado >= topeMinutoReal;
+  const pasadaDeCuota = turnoDemasiadoGrande;
+  const cercaDeCuota = !turnoDemasiadoGrande && !minutoCaliente && proyectado >= avisoMinutoReal;
   /** Cuántas claves admitirían este envío ahora mismo sin pasarse del minuto. */
   const clavesConSitio = presion.porClave.filter(c => c + tokensMostrados < MAX_TOKENS).length;
 
   const percentColor =
-    percentage > 85
+    turnoDemasiadoGrande
       ? 'text-red-700 dark:text-red-400 font-bold'
-      : percentage > 70
+      : minutoCaliente || percentage > 70
       ? 'text-amber-700 dark:text-amber-400 font-bold'
       : 'text-emerald-700 dark:text-emerald-400 font-semibold';
 
   const barColor =
-    percentage > 85
+    turnoDemasiadoGrande
       ? 'bg-red-600'
-      : percentage > 70
+      : minutoCaliente || percentage > 70
       ? 'bg-amber-600'
       : 'bg-emerald-600 dark:bg-emerald-500';
 
@@ -337,25 +341,34 @@ export const ContextUsageWidget: React.FC<{
           </div>
         )}
 
-        {(pasadaDeCuota || cercaDeCuota) && (
+        {(turnoDemasiadoGrande || minutoCaliente || cercaDeCuota) && (
           <div
             onClick={() => setIsGuideOpen(true)}
             className={`mt-2 rounded-lg border px-2.5 py-2 text-[10px] leading-snug cursor-pointer ${
-              pasadaDeCuota
+              turnoDemasiadoGrande
                 ? 'border-red-700/60 bg-red-600/15 text-red-950 dark:text-red-200'
-                : 'border-amber-700/60 bg-amber-500/20 text-amber-950 dark:text-amber-100'
+                : 'border-amber-700/50 bg-amber-500/15 text-amber-950 dark:text-amber-100'
             }`}
           >
-            {pasadaDeCuota ? (
+            {turnoDemasiadoGrande ? (
               <>
                 <strong>Cada turno superará la cuota por minuto.</strong> Este tomo manda{' '}
                 {compact(tokensMostrados)} tokens y el límite gratuito de Gemma 4 es{' '}
                 {compact(topeMinutoReal)} por minuto.
               </>
+            ) : minutoCaliente ? (
+              <>
+                <strong>
+                  Minuto cargado{presion.esperaSegundos > 0 ? ` · espera ~${presion.esperaSegundos} s` : ''}.
+                </strong>{' '}
+                Tu turno pesa {compact(tokensMostrados)} tokens (cabe bien en {compact(topeMinutoReal)}/min),
+                pero llevas +{compact(presion.menor)} en los últimos 60 s.
+              </>
             ) : (
               <>
-                <strong>Cerca de la cuota por minuto.</strong> Vas por {compact(tokensMostrados)} de
-                los {compact(topeMinutoReal)} tokens por minuto de Gemma 4.
+                <strong>Cerca de la cuota por minuto.</strong> Este turno ({compact(tokensMostrados)})
+                {presion.menor > 0 ? ` + ${compact(presion.menor)} del último minuto` : ''} se acerca al tope de{' '}
+                {compact(topeMinutoReal)} tokens/min de Gemma 4.
               </>
             )}
           </div>
@@ -447,7 +460,7 @@ export const ContextUsageWidget: React.FC<{
                   className={`rounded-lg border-2 p-4 ${
                     pasadaDeCuota || peticionesHoy >= cupoDiario
                       ? 'border-red-600/60 bg-red-600/10'
-                      : cercaDeCuota || cupoApurado
+                      : minutoCaliente || cercaDeCuota || cupoApurado
                       ? 'border-amber-600/60 bg-amber-500/10'
                       : 'border-emerald-600/50 bg-emerald-500/10'
                   }`}
@@ -457,8 +470,10 @@ export const ContextUsageWidget: React.FC<{
                       ? '⛔ Se acabaron los turnos de hoy'
                       : pasadaDeCuota
                       ? '⛔ Cada turno se pasa de cuota'
+                      : minutoCaliente
+                      ? `⏳ Minuto temporalmente lleno${presion.esperaSegundos > 0 ? ` (~${presion.esperaSegundos} s)` : ''}`
                       : cercaDeCuota
-                      ? '⚠️ Vas justa'
+                      ? '⚠️ Vas justa en este minuto'
                       : cupoApurado
                       ? '⚠️ Te quedan pocos turnos hoy'
                       : '✅ Vas holgada'}
@@ -475,9 +490,14 @@ export const ContextUsageWidget: React.FC<{
                         Lo que más ocupa de lo que puedes tocar es <strong>{loQueSePuedeTocar.nombre}</strong> ({compact(loQueSePuedeTocar.chars)}).{' '}
                         {loQueSePuedeTocar.donde}
                       </>
+                    ) : minutoCaliente ? (
+                      <>
+                        El tamaño de tu turno (<strong>{compact(tokensMostrados)} fichas</strong>) cabe bien en los {compact(topeMinutoReal)} por minuto de Gemma 4, así que no necesitas recortar nada.
+                        Simplemente acumulaste <strong>+{compact(presion.menor)} fichas</strong> en los últimos 60 segundos; espera{presion.esperaSegundos > 0 ? ` unos ${presion.esperaSegundos} segundos` : ' unos segundos'} y se vaciará solo.
+                      </>
                     ) : cercaDeCuota ? (
                       <>
-                        Vas por <strong>{compact(tokensMostrados)}</strong> de {compact(topeMinutoReal)} fichas por minuto. Aún cabe, pero un turno largo puede pasarse. Si quieres margen, lo más gordo
+                        Entre este turno (<strong>{compact(tokensMostrados)}</strong>) y lo reciente del último minuto te acercas a las {compact(topeMinutoReal)} fichas por minuto. Si quieres más margen, lo más gordo
                         que puedes tocar es <strong>{loQueSePuedeTocar.nombre}</strong> ({compact(loQueSePuedeTocar.chars)}).{' '}
                         {loQueSePuedeTocar.donde}
                       </>

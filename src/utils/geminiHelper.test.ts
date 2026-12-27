@@ -98,6 +98,37 @@ test('vaDeConsultaPorDefecto defaults medium/large docs to onDemand while keepin
   assert.equal(vaDeConsultaPorDefecto({ name: 'Oraculo.md', content: 'A'.repeat(6000), category: 'oracle' }), false);
 });
 
+test('presionDelMinuto isolates Gemma 4 31B vs 26B A4B, skips rejected 429 calls, and computes cooldown seconds', async () => {
+  const { abrirLlamada, cerrarLlamada, limpiarLlamadas, presionDelMinuto } = await import('./callLog');
+  limpiarLlamadas();
+
+  // Accepted call on 31B (~5000 tokens)
+  const id1 = abrirLlamada({ proposito: 'Turno narrado', modelo: 'gemma-4-31b-it', claveN: 1, caracteresEnviados: 18500 });
+  cerrarLlamada(id1, { estado: 'ok', fichasEntrada: 5000 });
+
+  // Rejected 429 retry on 31B — must NOT inflate the minute bucket
+  const id2 = abrirLlamada({ proposito: 'Turno narrado', modelo: 'gemma-4-31b-it', claveN: 1, caracteresEnviados: 18500 });
+  cerrarLlamada(id2, { estado: 'fallo', detalle: '429 RESOURCE_EXHAUSTED quota exceeded' });
+
+  // Rejected 503 UNAVAILABLE failover attempt on 31B — must NOT inflate the minute bucket
+  const id2b = abrirLlamada({ proposito: 'Turno narrado', modelo: 'gemma-4-31b-it', claveN: 1, caracteresEnviados: 31720 });
+  cerrarLlamada(id2b, { estado: 'fallo', detalle: '{"error":{"code":503,"status":"UNAVAILABLE"}}' });
+
+  // Call on 26B A4B — separate 15k TPM bucket, must NOT inflate 31B
+  const id3 = abrirLlamada({ proposito: 'Memoria', modelo: 'gemma-4-26b-a4b-it', claveN: 1, caracteresEnviados: 20000 });
+  cerrarLlamada(id3, { estado: 'ok', fichasEntrada: 6000 });
+
+  const p31 = presionDelMinuto('gemma-4-31b-it', 1);
+  assert.equal(p31.menor, 5000);
+  assert.equal(p31.llamadas, 1);
+  assert.ok(p31.esperaSegundos > 0 && p31.esperaSegundos <= 60);
+
+  const p26 = presionDelMinuto('gemma-4-26b-a4b-it', 1);
+  assert.equal(p26.menor, 6000);
+  assert.equal(p26.llamadas, 1);
+  limpiarLlamadas();
+});
+
 test('detectarDisparadoresDeTurno and consultaDelTurno trigger on @archivo, [consulta: tema], TTRPG intents, and "." continuation', () => {
   const explicito = detectarDisparadoresDeTurno(
     'Saco la daga y miro el símbolo de @Bregan_Daerthe [consulta: veneno drow]',

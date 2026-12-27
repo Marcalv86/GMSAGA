@@ -755,14 +755,6 @@ export function getThinkingBudgetConfig(
     return { thinkingLevel: ThinkingLevel.HIGH };
   }
 
-  // Gemma 4 usa `thinkingLevel` con MINIMAL (pensamiento suprimido/mínimo) o HIGH.
-  if (isGemma4Model) {
-    if (thinkingSetting === 'MINIMAL' || thinkingSetting === 'LOW') {
-      return { thinkingLevel: ThinkingLevel.MINIMAL };
-    }
-    return { thinkingLevel: ThinkingLevel.HIGH };
-  }
-
   if (thinkingSetting === 'XHIGH' || thinkingSetting === 'HIGH') {
     return { thinkingLevel: ThinkingLevel.HIGH };
   }

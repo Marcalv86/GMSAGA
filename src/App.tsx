@@ -380,6 +380,8 @@ export default function App() {
           falloEnDisco =
             res.reason === 'no-permission'
               ? 'El navegador ha dejado de tener permiso para escribir en esa carpeta. Vuelve a elegirla en la pantalla de almacenamiento.'
+              : res.reason === 'folder-missing'
+              ? 'La carpeta local que tenías vinculada ya no existe, se movió o cambió de nombre. Vuelve a elegir una carpeta desde el botón Guardar.'
               : res.reason === 'incompleta'
               ? 'La copia se escribió pero al releerla no sale entera. NO te fíes de ese archivo.'
               : 'No se ha podido escribir la copia en la carpeta. El archivo vacío que hubiera quedado se ha borrado para que no parezca una copia buena.';
