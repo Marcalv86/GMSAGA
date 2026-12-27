@@ -309,7 +309,7 @@ export const CallLogPanel: React.FC = () => {
                           (e.estimada
                             ? `Estimado sobre ${n(l.caracteresEnviados)} caracteres enviados (la llamada no llegó a contestar).`
                             : 'Fichas de entrada según la propia API.') +
-                          ' El techo de la capa gratuita de Gemma 4 son 15.000 fichas por minuto.'
+                          ' El techo de la capa gratuita de Gemini son 250.000 fichas por minuto.'
                         }
                       >
                         ↓{e.estimada ? '≈' : ''}{n(e.fichas)}

@@ -998,10 +998,10 @@ export const MesaView: React.FC<{
                 guardarModeloDeMesa(e.target.value);
               }}
               className="min-w-0 max-w-full flex-1 sm:flex-none sm:max-w-[300px] rounded-lg border border-[var(--user-border)] bg-[var(--surface)] px-2.5 min-h-[32px] text-[10px] font-cinzel text-[var(--text-secondary)] outline-none focus:border-[var(--accent)] cursor-pointer"
-              title="Con qué modelo Gemma 4 de la API contesta el Director."
+              title="Con qué modelo Gemini de la API contesta el Director."
               aria-label="Modelo del Director"
             >
-              <option value="">Gemma 4 de fondo (por defecto)</option>
+              <option value="">Modelo de fondo (por defecto)</option>
               {modelosParaElDirector().map(m => (
                 <option key={m.id} value={m.id}>
                   {m.nombre} · {m.rpd >= 1000 ? `${Math.round(m.rpd / 1000)}k` : m.rpd}/día

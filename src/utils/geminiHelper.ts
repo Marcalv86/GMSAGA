@@ -113,22 +113,33 @@ export interface AIModelOption {
 
 export const AVAILABLE_MODELS: AIModelOption[] = [
   {
-    id: 'gemma-4-31b-it',
-    name: 'Gemma 4 31B',
-    badge: 'Por defecto · API',
-    desc: 'Modelo principal Gemma 4 (31B, 256K de contexto) vía Google AI Studio. Prosa natural y expresiva para roleplay, con control de temperatura y Top-P.'
+    id: 'gemini-helium',
+    name: 'Gemini 4 Flash (Helium)',
+    badge: 'Por defecto · 250k TPM',
+    desc: 'Modelo principal Gemini 4 Flash (1M de contexto · 250.000 tokens/min en capa gratuita). Rápido, expresivo y equilibrado para narrar campañas largas.'
   },
   {
-    id: 'gemma-4-26b-a4b-it',
-    name: 'Gemma 4 26B A4B',
-    badge: 'Rápido · Respaldo',
-    desc: 'Modelo MoE Gemma 4 ultrarrápido (26B / 4B activos, 256K de contexto) vía Google AI Studio para respaldos, volcados de memoria y turnos ágiles.'
+    id: 'gemini-4-hydrogen',
+    name: 'Gemini 4 Hydrogen',
+    badge: 'Narrativa · 250k TPM',
+    desc: 'Modelo Gemini 4 con razonamiento reforzado y prosa densa (1M de contexto · 250.000 tokens/min).'
+  },
+  {
+    id: 'gemini-3.5-flash-lite',
+    name: 'Gemini 3.5 Flash Lite',
+    badge: '500/día · Rápido',
+    desc: 'Modelo ligero con gran cupo diario gratuito (500 peticiones/día por clave · 250.000 tokens/min). Ideal para sesiones largas, respaldo y memoria.'
+  },
+  {
+    id: 'gemini-3.1-flash-lite',
+    name: 'Gemini 3.1 Flash Lite',
+    badge: '500/día · Estable',
+    desc: 'Alternativa ligera muy estable con caché automática y alto cupo diario (500 peticiones/día por clave · 250.000 tokens/min).'
   }
 ];
 
 /*
- * Modelos abiertos (familia Gemma 4 por API de Google AI Studio):
- * Se omiten `safetySettings` (Google los rechaza en los endpoints de Gemma).
+ * Solo modelos Gemini vía API de Google AI Studio (Gemma 4 retirado).
  */
 export function esModeloAbierto(modelId: string): boolean {
   const m = (modelId || '').trim();
@@ -141,23 +152,43 @@ export function esGemma4(modelId: string): boolean {
 }
 
 export function esGemini4(modelId: string): boolean {
-  return /^gemini-4/i.test((modelId || '').trim());
+  const m = (modelId || '').trim();
+  return /^gemini-4/i.test(m) || /^gemini-helium\b/i.test(m);
 }
 
 /**
- * Gemma 4 admite parámetros de muestreo (`temperature`, `topP`).
+ * Gemini 3.x admite `temperature` y `topP`; en la serie Gemini 4 se deja el muestreo nativo del modelo.
  */
 export function supportsSamplingParams(modelId: string): boolean {
   return !esGemini4(modelId);
 }
 
+/** Filtra modelos Gemini de texto/narración reales (excluye Gemma, retirados y multimedia). */
+function esGeminiDeNarracionValido(modelId: string): boolean {
+  const m = (modelId || '').toLowerCase().trim();
+  if (!m.startsWith('gemini-')) return false;
+  if (
+    /^gemini-1\./.test(m) ||
+    /^gemini-2\.0/.test(m) ||
+    m === 'gemini-pro' ||
+    m === 'gemini-pro-vision'
+  ) {
+    return false;
+  }
+  if (/(image|tts|transcribe|live|embedding|omni|decision|nano-banana|audio|video)/i.test(m)) {
+    return false;
+  }
+  return true;
+}
+
 export function isModelDeprecated(modelId: string): boolean {
   if (!modelId) return true;
   const m = modelId.toLowerCase().trim();
-  return !/^gemma-4/i.test(m);
+  if (m.startsWith('gemma') || m.startsWith('local:')) return true;
+  return !esGeminiDeNarracionValido(m);
 }
 
-export const DEFAULT_MODEL_ID = 'gemma-4-31b-it';
+export const DEFAULT_MODEL_ID = 'gemini-helium';
 
 export interface BackgroundModelOption {
   id: string;
@@ -165,23 +196,28 @@ export interface BackgroundModelOption {
   desc: string;
 }
 
-export const BACKUP_MODEL_ID = 'gemma-4-26b-a4b-it';
+export const BACKUP_MODEL_ID = 'gemini-3.5-flash-lite';
 
 export const AUXILIARY_BACKGROUND_MODELS: BackgroundModelOption[] = [
   {
-    id: 'gemma-4-26b-a4b-it',
-    name: 'Gemma 4 26B A4B',
-    desc: 'Modelo MoE Gemma 4 ultrarrápido (26B / 4B activos, 256K contexto) configurado por defecto para respaldos, consultas al GM y volcado de los 3 documentos de memoria.'
+    id: 'gemini-3.5-flash-lite',
+    name: 'Gemini 3.5 Flash Lite',
+    desc: 'Modelo ligero de alto cupo diario (500 peticiones/día · 250k TPM) por defecto para respaldos, consultas al GM y volcado de los 3 documentos de memoria.'
   },
   {
-    id: 'gemma-4-31b-it',
-    name: 'Gemma 4 31B',
-    desc: 'Modelo Gemma 4 completo (31B) para volcados y consultas al GM cuando prefieras máxima precisión narrativa.'
+    id: 'gemini-3.1-flash-lite',
+    name: 'Gemini 3.1 Flash Lite',
+    desc: 'Modelo Flash Lite con caché estable y 500 peticiones/día por clave para memoria, respaldo y consultas al GM.'
+  },
+  {
+    id: 'gemini-helium',
+    name: 'Gemini 4 Flash (Helium)',
+    desc: 'Modelo principal Gemini 4 Flash para volcados y consultas al GM cuando prefieras máxima calidad narrativa.'
   }
 ];
 
-export const DEFAULT_BACKGROUND_MODEL_ID = 'gemma-4-26b-a4b-it';
-export const BACKGROUND_LIGHTWEIGHT_MODEL_ID = 'gemma-4-26b-a4b-it';
+export const DEFAULT_BACKGROUND_MODEL_ID = 'gemini-3.5-flash-lite';
+export const BACKGROUND_LIGHTWEIGHT_MODEL_ID = 'gemini-3.5-flash-lite';
 
 export function sanitizeModelId(modelId: string, fallback: string = DEFAULT_MODEL_ID): string {
   if (!modelId) {
@@ -194,7 +230,7 @@ export function sanitizeModelId(modelId: string, fallback: string = DEFAULT_MODE
   const validIds = [
     ...AVAILABLE_MODELS.map(m => m.id),
     ...AUXILIARY_BACKGROUND_MODELS.map(m => m.id),
-    ...(leerCatalogoModelos()?.modelos.map(m => m.id).filter(id => /^gemma-4/i.test(id)) || [])
+    ...(leerCatalogoModelos()?.modelos.map(m => m.id).filter(esGeminiDeNarracionValido) || [])
   ];
   if (!validIds.includes(trimmed)) {
     return fallback;
@@ -397,11 +433,15 @@ export interface LimitesDeCuota {
  * para avisar a tiempo, no como una verdad inmutable.
  */
 const LIMITES_CAPA_GRATUITA: { patron: RegExp; limites: LimitesDeCuota }[] = [
-  // Gemma 4 en la capa gratuita de Google AI Studio: 14.400 RPD pero solo 15.000 TPM.
-  { patron: /^gemma/i, limites: { rpm: 30, tpm: 15000, rpd: 14400 } }
+  // Flash Lite: 500 peticiones/día y 250.000 tokens/minuto por clave en capa gratuita.
+  { patron: /flash-lite/i, limites: { rpm: 15, tpm: 250000, rpd: 500 } },
+  // Gemini 4 Flash (Helium) / Hydrogen / Flash 3.x / 2.5 Flash: 250.000 tokens/minuto.
+  { patron: /^gemini-(helium|4-hydrogen|3\.\d+-flash|2\.5-flash)/i, limites: { rpm: 10, tpm: 250000, rpd: 20 } },
+  // Modelos Pro / Neon / Carbon / Argon: 250.000 tokens/minuto.
+  { patron: /^gemini-4-(neon|carbon|argon)|-pro\b/i, limites: { rpm: 5, tpm: 250000, rpd: 25 } }
 ];
 
-const LIMITES_POR_DEFECTO: LimitesDeCuota = { rpm: 30, tpm: 15000, rpd: 14400 };
+const LIMITES_POR_DEFECTO: LimitesDeCuota = { rpm: 10, tpm: 250000, rpd: 20 };
 
 export function limitesGratuitos(modelId: string): LimitesDeCuota {
   const id = (modelId || '').trim();
@@ -409,12 +449,12 @@ export function limitesGratuitos(modelId: string): LimitesDeCuota {
 }
 
 /**
- * El tope de tokens por minuto de Gemma 4 en la API gratuita (15.000 TPM).
+ * El tope de tokens por minuto de los modelos Gemini en la API gratuita (250.000 TPM).
  */
-export const TOPE_TOKENS_POR_MINUTO = 15000;
+export const TOPE_TOKENS_POR_MINUTO = 250000;
 
 /** A partir de aquí conviene avisar antes de que Google conteste con un 429 de TPM. */
-export const AVISO_TOKENS_POR_MINUTO = 12000;
+export const AVISO_TOKENS_POR_MINUTO = 180000;
 
 /**
  * Cuántos tokens admite de entrada un modelo, según Google.
@@ -606,20 +646,28 @@ export function modelosParaElDirector(): { id: string; nombre: string; rpd: numb
   const anadir = (id: string, nombre: string) => {
     const limpio = (id || '').trim();
     if (!limpio || vistos.has(limpio)) return;
-    if (!esGemma4(limpio)) return;
+    if (isModelDeprecated(limpio)) return;
     vistos.add(limpio);
     salida.push({
       id: limpio,
       nombre: nombre || limpio,
       rpd: limitesGratuitos(limpio).rpd,
-      abierto: true
+      abierto: false
     });
   };
 
   AUXILIARY_BACKGROUND_MODELS.forEach(m => anadir(m.id, m.name));
   AVAILABLE_MODELS.forEach(m => anadir(m.id, m.name));
+  const catalogo = leerCatalogoModelos();
+  if (catalogo?.modelos?.length) {
+    catalogo.modelos.forEach(m => {
+      if (esGeminiDeNarracionValido(m.id) && !esModeloDePagoPro(m.id)) {
+        anadir(m.id, m.nombre || m.id);
+      }
+    });
+  }
 
-  return salida;
+  return salida.sort((a, b) => b.rpd - a.rpd);
 }
 
 export function esModeloDePagoPro(modelId: string): boolean {
@@ -629,9 +677,12 @@ export function esModeloDePagoPro(modelId: string): boolean {
 export function cadenaSinGastarCuotaDeJuego(initialModel: string): string[] {
   const base = sanitizeModelId(initialModel, DEFAULT_BACKGROUND_MODEL_ID);
   if (!getStoredAutoFailover()) return [base];
+  const rpdBase = limitesGratuitos(base).rpd;
   const chain: string[] = [base];
-  for (const m of [BACKUP_MODEL_ID, DEFAULT_MODEL_ID]) {
-    if (!chain.includes(m)) chain.push(m);
+  for (const m of ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', DEFAULT_MODEL_ID]) {
+    if (!chain.includes(m) && limitesGratuitos(m).rpd >= rpdBase) {
+      chain.push(m);
+    }
   }
   return chain;
 }
@@ -642,7 +693,7 @@ export function getModelFailoverChain(initialModel: string): string[] {
     return [safeInitial];
   }
   const chain: string[] = [safeInitial];
-  for (const m of [BACKUP_MODEL_ID, DEFAULT_MODEL_ID]) {
+  for (const m of [DEFAULT_MODEL_ID, BACKUP_MODEL_ID, 'gemini-3.1-flash-lite', 'gemini-4-hydrogen']) {
     if (!chain.includes(m)) {
       chain.push(m);
     }
@@ -780,9 +831,9 @@ export function getThinkingBudgetConfig(
  * «6 mil». O sea que la barra de gasto se quedaba corta y el rótulo mentía. Un
  * número, un sitio.
  */
-export const PRESUPUESTO_FRAGMENTOS_CONSULTA = 4500;
-export const MAX_CARACTERES_SIEMPRE_PRESENTES_GEMMA = 10000;
-export const PREVIO_CAPITULOS_MAX = 2400;
+export const PRESUPUESTO_FRAGMENTOS_CONSULTA = 8000;
+export const MAX_CARACTERES_SIEMPRE_PRESENTES = 80000;
+export const PREVIO_CAPITULOS_MAX = 8000;
 
 export function getStoredBusquedaLocal(): boolean {
   return localStorage.getItem('gmstudio_busqueda_local') !== 'off';
@@ -796,15 +847,15 @@ export type HistoryWindowSetting = 'all' | '6' | '8' | '10' | '15' | '20' | '30'
 
 /**
  * Límite de turnos de historial que se envían en el capítulo activo.
- * Por defecto '8': optimizado para los 15.000 TPM de Gemma 4 en la capa gratuita
- * manteniendo ancla de escena y continuidad viva sin disparar errores 429.
+ * Por defecto '20': equilibrio cómodo para los 250.000 TPM de Gemini en capa
+ * gratuita manteniendo continuidad fluida y buena velocidad de respuesta.
  */
 export function getStoredHistoryWindow(): HistoryWindowSetting {
   const local = localStorage.getItem('gemini_history_window');
   if (local && ['all', '6', '8', '10', '15', '20', '30'].includes(local)) {
     return local as HistoryWindowSetting;
   }
-  return '8';
+  return '20';
 }
 
 export function setStoredHistoryWindow(val: HistoryWindowSetting): void {
@@ -1718,7 +1769,7 @@ export function estimarCargaDelTurno({
     !viajaSiemprePorCategoria(f.category);
   const viajaEntero = (f: ProjectFile) => esTexto(f) && !vaDeConsulta(f);
   const archivos = Math.min(
-    MAX_CARACTERES_SIEMPRE_PRESENTES_GEMMA,
+    MAX_CARACTERES_SIEMPRE_PRESENTES,
     files.reduce((acc, f) => acc + (viajaEntero(f) ? f.length || 0 : 0), 0)
   );
 
@@ -1738,7 +1789,7 @@ export function estimarCargaDelTurno({
       : mensajesDelCapitulo.slice(-(parseInt(ventanaHistorial, 10) || mensajesDelCapitulo.length));
   const capituloActual = viajan.reduce((acc, m) => acc + (m.content?.length || 0), 0);
 
-  // De los capítulos anteriores solo va una cola compacta para los 15k TPM de Gemma 4.
+  // De los capítulos anteriores viaja una cola de enlace acotada por PREVIO_CAPITULOS_MAX.
   const PREVIO_MAX = PREVIO_CAPITULOS_MAX;
   const capitulosPrevios = Math.min(
     PREVIO_MAX,
@@ -3370,9 +3421,8 @@ ${allPreviousHistory}`
     f => esTexto(f) && !deConsultaIds.has(f.id) && !pjSheetIds.has(f.id) && !companionIds.has(f.id)
   );
 
-  // Safeguard compacto para Gemma 4 (15k TPM): evita que archivos marcados "Siempre presentes"
-  // consuman por sí solos toda la cuota por minuto.
-  const MAX_CARACTERES_SIEMPRE_PRESENTES = MAX_CARACTERES_SIEMPRE_PRESENTES_GEMMA;
+  // Safeguard generoso para Gemini (250k TPM): evita que decenas de compendios enormes
+  // marcados "Siempre presentes" saturen el cupo por minuto en un solo turno.
   let gastoSiemprePresentes = 0;
   const textosSiemprePresentes: string[] = [];
 

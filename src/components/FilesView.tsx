@@ -455,7 +455,7 @@ export const FilesView: React.FC<{
       <div className="mb-6 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-soft)] p-4 space-y-2.5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div className="font-cinzel font-bold text-xs text-[var(--accent)] flex items-center gap-1.5">
-            <Search className="w-3.5 h-3.5" /> Disparadores de consulta automática (Modo 15k TPM)
+            <Search className="w-3.5 h-3.5" /> Disparadores de consulta automática
           </div>
           <span className="text-[11px] text-[var(--text-secondary)] tabular-nums">
             {archivosBuscables.length}{' '}
@@ -463,7 +463,7 @@ export const FilesView: React.FC<{
           </span>
         </div>
         <p className="text-xs text-[var(--text-secondary)] m-0 leading-relaxed">
-          Gemma 4 no decide por su cuenta cuándo abrir un archivo: la app dispara la consulta automáticamente antes de cada turno al detectar <strong>nombres propios, lugar (📍) y presentes (👥)</strong>, <strong>acciones temáticas</strong> (combate, magia, fe, descanso, idiomas, intriga), <strong>archivos fijados (📌)</strong> o una mención directa como <code className="px-1 py-0.5 rounded bg-[var(--glass)] text-[var(--text-primary)]">@luskan</code> o <code className="px-1 py-0.5 rounded bg-[var(--glass)] text-[var(--text-primary)]">[consulta: magia]</code>.
+          El Narrador no abre archivos por su cuenta: la app dispara la consulta automáticamente antes de cada turno al detectar <strong>nombres propios, lugar (📍) y presentes (👥)</strong>, <strong>acciones temáticas</strong> (combate, magia, fe, descanso, idiomas, intriga), <strong>archivos fijados (📌)</strong> o una mención directa como <code className="px-1 py-0.5 rounded bg-[var(--glass)] text-[var(--text-primary)]">@luskan</code> o <code className="px-1 py-0.5 rounded bg-[var(--glass)] text-[var(--text-primary)]">[consulta: magia]</code>.
         </p>
 
         {archivosBuscables.length > 0 && (
@@ -591,7 +591,7 @@ export const FilesView: React.FC<{
               onClick={() => onToggleAllOnDemand(true)}
               disabled={isGenerating || isRelacionando}
               className="px-2.5 sm:px-3 py-1.5 bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--user-border)] rounded-md font-cinzel text-xs font-bold hover:border-[var(--accent)] hover:text-[var(--accent)] transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1.5 shrink-0 whitespace-nowrap"
-              title="Pasar todos los documentos a «De consulta» para proteger los 15.000 TPM de Gemma 4"
+              title="Pasar todos los documentos a «De consulta» para rescatarlos por disparadores y ahorrar cuota"
               aria-label="Todo a consulta"
             >
               <BookOpen className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Todo a consulta</span>

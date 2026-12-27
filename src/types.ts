@@ -1369,14 +1369,14 @@ export const viajaSiemprePorCategoria = (categoria?: string): boolean =>
  * escena a quien no estaba). De consulta, la misma escena bajó a 115.000 y
  * salió limpia. Lo corto sigue viajando entero: ahí buscar no ahorra nada.
  */
-export const CATEGORIAS_DE_CONSULTA_POR_DEFECTO = ['compendio', 'cantera', 'lore', 'document', 'mecanica', 'other', 'sheet_npc', 'sheet_pj', 'sheet_companion'] as const;
-export const UMBRAL_DE_CONSULTA_POR_DEFECTO = 2500;
+export const CATEGORIAS_DE_CONSULTA_POR_DEFECTO = ['compendio', 'cantera', 'lore', 'document', 'mecanica', 'other', 'sheet_npc'] as const;
+export const UMBRAL_DE_CONSULTA_POR_DEFECTO = 15000;
 
 /**
  * ¿Este archivo debería ir de consulta si nadie ha dicho otra cosa?
- * Optimizado para los 15.000 TPM de Gemma 4 en la API gratuita:
- * cualquier documento de texto largo (>2.500 caracteres) va «De consulta» por
- * defecto para rescatarse por disparadores en cada turno sin saturar la cuota.
+ * Los compendios y documentos extensos (>15.000 caracteres) van «De consulta»
+ * por defecto para rescatarse por disparadores en cada turno y mantener el
+ * foco narrativo limpio y rápido dentro de los 250.000 TPM de Gemini.
  */
 export const vaDeConsultaPorDefecto = (f: { isImage?: boolean; isAudio?: boolean; category?: string; content?: string; length?: number; name?: string }): boolean => {
   if (f.isImage || f.isAudio) return false;
@@ -1385,11 +1385,10 @@ export const vaDeConsultaPorDefecto = (f: { isImage?: boolean; isAudio?: boolean
     return false;
   }
   const len = f.content?.length ?? f.length ?? 0;
-  // Fichas muy cortas (<= 3.500 caracteres) pueden viajar enteras; las largas pasan a consulta por disparadores
+  // Las fichas del protagonista y compañeros viajan enteras salvo que sean desmesuradas (>35k car.)
   if (f.category === 'sheet_pj' || f.category === 'sheet_companion') {
-    return len > 3500;
+    return len > 35000;
   }
-  // Cualquier documento que supere 2.500 caracteres va de consulta para proteger los 15k TPM de Gemma 4
   return len > UMBRAL_DE_CONSULTA_POR_DEFECTO;
 };
 

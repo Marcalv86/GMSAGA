@@ -222,7 +222,7 @@ export function suscribirseALlamadas(cb: (l: LlamadaRegistrada[]) => void): () =
  * eso se enseña con «≈» y solo cuando la API no ha dado la cuenta de verdad.
  */
 export const CARACTERES_POR_FICHA = 3.7;
-export const TECHO_FICHAS_POR_MINUTO = 15000;
+export const TECHO_FICHAS_POR_MINUTO = 250000;
 
 export function fichasAproximadas(caracteres?: number): number | undefined {
   if (caracteres === undefined || !Number.isFinite(caracteres)) return undefined;
@@ -454,10 +454,9 @@ export interface PresionDelMinuto {
 /**
  * Cuánta cuota por minuto queda gastada AHORA MISMO en este modelo.
  *
- * En Google AI Studio cada modelo tiene su propio cupo de tokens por minuto
- * (15.000 TPM independientes para Gemma 4 31B y para Gemma 4 26B A4B).
- * Además, los intentos rechazados por 429 no consumen TPM y no deben inflar
- * la barra en falso.
+ * En Google AI Studio cada modelo Gemini tiene su propio cupo de tokens por
+ * minuto (250.000 TPM independientes por modelo). Además, los intentos
+ * rechazados por 429/503 no consumen TPM y no deben inflar la barra en falso.
  */
 export function presionDelMinuto(modelo: string, totalClaves: number): PresionDelMinuto {
   const claves = Math.max(1, totalClaves);
@@ -470,7 +469,7 @@ export function presionDelMinuto(modelo: string, totalClaves: number): PresionDe
   for (const l of getLlamadas()) {
     const t = Date.parse(l.inicio);
     if (!Number.isFinite(t) || t < desde) continue;
-    // Filtrar por modelo: los 15k TPM de Gemma 4 31B y 26B A4B son independientes.
+    // Filtrar por modelo: los cupos de TPM por minuto son independientes por modelo.
     if (modelo && l.modelo && l.modelo !== modelo) continue;
     // Una llamada fallida sin fichas reales devueltas por Google (503, 429, 403 o corte de red)
     // fue rechazada antes de entrar al cubo de TPM y no debe inflar la barra con estimaciones.

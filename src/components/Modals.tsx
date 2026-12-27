@@ -488,7 +488,7 @@ export const ApiKeyModal: React.FC<{
               <div className="bg-emerald-50/90 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-700 p-2.5 rounded-lg flex items-center gap-2 text-emerald-950 dark:text-emerald-200">
                 <Shield className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <span>
-                  <strong>Motor exclusivo Gemma 4 (API):</strong> Optimizado para tu clave gratuita de Google AI Studio (<strong>14.400 peticiones/día</strong> · tope de <strong>15.000 tokens/min</strong> gestionado automáticamente con archivos por consulta y disparadores).
+                  <strong>Motor Gemini (Google AI Studio):</strong> Optimizado para tu clave de API (<strong>250.000 tokens/min</strong> · ventana de <strong>1M de contexto</strong> · hasta <strong>500 peticiones/día</strong> en Flash Lite, con documentos largos por consulta y disparadores).
                 </span>
               </div>
 
@@ -680,7 +680,7 @@ export const ApiKeyModal: React.FC<{
                       Respaldo Automático ante Saturación (Auto-Failover)
                     </label>
                     <p className="text-[11px] text-[var(--text-secondary)] m-0 leading-relaxed">
-                      Si los servidores de Google dan error de saturación o límite de tasa (429/503), conmuta instantáneamente al siguiente modelo de respaldo (incluyendo <strong>Gemma 4 26B A4B</strong>) para que la partida nunca se corte.
+                      Si los servidores de Google dan error de saturación o límite de tasa (429/503), conmuta instantáneamente al siguiente modelo de respaldo (incluyendo <strong>Gemini 3.5 Flash Lite</strong>) para que la partida nunca se corte.
                     </p>
                   </div>
                   <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-0.5">
@@ -704,20 +704,20 @@ export const ApiKeyModal: React.FC<{
                   <div className="flex items-center justify-between gap-2">
                     <label className="font-cinzel font-bold text-xs text-[var(--text-primary)] flex items-center gap-1.5">
                       <Clock className="w-3.5 h-3.5 text-[var(--accent)]" />
-                      Ventana de Historial de Chat (Modo 15k TPM Gemma 4)
+                      Ventana de Historial de Chat (Control de Contexto)
                     </label>
                     <span className="text-[11px] font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
-                      Tope 15k TPM
+                      Tope 250k TPM
                     </span>
                   </div>
                   <p className="text-[11px] text-[var(--text-secondary)] m-0 leading-relaxed">
-                    Limita cuántos mensajes del capítulo activo viajan en cada turno para respetar el límite de <strong>15.000 tokens/minuto</strong> de Gemma 4 en la capa gratuita sin perder el ancla de inicio de escena.
+                    Limita cuántos mensajes del capítulo activo viajan en cada turno para mantener respuestas ágiles dentro de los <strong>250.000 tokens/minuto</strong> de Gemini en capa gratuita sin perder el ancla de inicio de escena.
                   </p>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1">
                     {[
-                      { id: '6', label: '6 turnos', desc: 'Ahorro extremo' },
-                      { id: '8', label: '8 turnos (Óptimo)', desc: 'Ideal 15k TPM · Ancla' },
-                      { id: '15', label: '15 turnos', desc: 'Escenas largas' },
+                      { id: '10', label: '10 turnos', desc: 'Ahorro · Rápido' },
+                      { id: '20', label: '20 turnos (Óptimo)', desc: 'Equilibrio · Ancla' },
+                      { id: '30', label: '30 turnos', desc: 'Escenas largas' },
                       { id: 'all', label: 'Todo el capítulo', desc: 'Sin recorte' }
                     ].map(opt => (
                       <button
@@ -736,7 +736,7 @@ export const ApiKeyModal: React.FC<{
                     ))}
                   </div>
                   <p className="text-[10px] text-[var(--text-secondary)] italic m-0 pt-0.5">
-                    * Los documentos grandes van «De consulta» por disparadores (hasta 4,5k car. por turno) para que el envío no rebase los 15k TPM.
+                    * Los compendios grandes van «De consulta» por disparadores (hasta 8k car. por turno) para ahorrar cuota y mantener el foco narrativo.
                   </p>
                 </div>
               </div>

@@ -226,7 +226,7 @@ export const ContextUsageWidget: React.FC<{
   const topeMinutoReal = TOPE_TOKENS_POR_MINUTO;
   const avisoMinutoReal = AVISO_TOKENS_POR_MINUTO;
   const percentage = Math.min(100, (proyectado / MAX_TOKENS) * 100);
-  /** El turno POR SÍ SOLO supera el límite de 15k TPM (problema estructural). */
+  /** El turno POR SÍ SOLO supera el límite de TPM (problema estructural). */
   const turnoDemasiadoGrande = tokensMostrados >= topeMinutoReal;
   /** El turno cabe de sobra, pero los envíos recientes llenaron la ventana de 60 s (pausa temporal). */
   const minutoCaliente = !turnoDemasiadoGrande && proyectado >= topeMinutoReal;
@@ -337,7 +337,7 @@ export const ContextUsageWidget: React.FC<{
             — {peticionesHoy} de {cupoDiario} peticiones con {modeloDeNarracion}
             {numeroDeClaves > 1 ? ` (${cuota.rpd} × ${numeroDeClaves} claves)` : ''}. Si te da 429 no es
             por el tamaño del envío: es que se acabaron los turnos de hoy con este modelo. Puedes alternar a
-            Gemma 4 26B A4B o usar otra clave.
+            Gemini 3.5 Flash Lite (500/día) o usar otra clave.
           </div>
         )}
 
@@ -353,7 +353,7 @@ export const ContextUsageWidget: React.FC<{
             {turnoDemasiadoGrande ? (
               <>
                 <strong>Cada turno superará la cuota por minuto.</strong> Este tomo manda{' '}
-                {compact(tokensMostrados)} tokens y el límite gratuito de Gemma 4 es{' '}
+                {compact(tokensMostrados)} tokens y el límite gratuito de Gemini es{' '}
                 {compact(topeMinutoReal)} por minuto.
               </>
             ) : minutoCaliente ? (
@@ -368,7 +368,7 @@ export const ContextUsageWidget: React.FC<{
               <>
                 <strong>Cerca de la cuota por minuto.</strong> Este turno ({compact(tokensMostrados)})
                 {presion.menor > 0 ? ` + ${compact(presion.menor)} del último minuto` : ''} se acerca al tope de{' '}
-                {compact(topeMinutoReal)} tokens/min de Gemma 4.
+                {compact(topeMinutoReal)} tokens/min de Gemini.
               </>
             )}
           </div>
@@ -429,7 +429,7 @@ export const ContextUsageWidget: React.FC<{
                         </div>
                         <p className="text-[11px] text-[var(--text-secondary)] m-0">
                           {autoBg
-                            ? 'La IA ejecuta análisis de memoria y campaña en segundo plano con Gemma 4 26B A4B.'
+                            ? 'La IA ejecuta análisis de memoria y campaña en segundo plano con el modelo ligero configurado (Gemini 3.5 Flash Lite).'
                             : 'Tareas en segundo plano pausadas. Solo procesa cuando tú envías un mensaje.'}
                         </p>
                       </div>
@@ -486,13 +486,13 @@ export const ContextUsageWidget: React.FC<{
                       </>
                     ) : pasadaDeCuota ? (
                       <>
-                        Cada turno manda <strong>{compact(tokensMostrados)} fichas</strong> y el límite por minuto de Gemma 4 está en {compact(topeMinutoReal)}. Va a dar error 429 si no aligeras el turno.{' '}
+                        Cada turno manda <strong>{compact(tokensMostrados)} fichas</strong> y el límite por minuto de Gemini está en {compact(topeMinutoReal)}. Va a dar error 429 si no aligeras el turno.{' '}
                         Lo que más ocupa de lo que puedes tocar es <strong>{loQueSePuedeTocar.nombre}</strong> ({compact(loQueSePuedeTocar.chars)}).{' '}
                         {loQueSePuedeTocar.donde}
                       </>
                     ) : minutoCaliente ? (
                       <>
-                        El tamaño de tu turno (<strong>{compact(tokensMostrados)} fichas</strong>) cabe bien en los {compact(topeMinutoReal)} por minuto de Gemma 4, así que no necesitas recortar nada.
+                        El tamaño de tu turno (<strong>{compact(tokensMostrados)} fichas</strong>) cabe bien en los {compact(topeMinutoReal)} por minuto de Gemini, así que no necesitas recortar nada.
                         Simplemente acumulaste <strong>+{compact(presion.menor)} fichas</strong> en los últimos 60 segundos; espera{presion.esperaSegundos > 0 ? ` unos ${presion.esperaSegundos} segundos` : ' unos segundos'} y se vaciará solo.
                       </>
                     ) : cercaDeCuota ? (
