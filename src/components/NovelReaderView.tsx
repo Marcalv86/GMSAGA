@@ -3,6 +3,8 @@ import ReactMarkdown from 'react-markdown';
 import { Project, Chat, Message } from '../types';
 import { stripRollRequests, stripStateTag } from '../utils/rollRequests';
 import { formatNarrativeText } from '../utils/textFormatter';
+import { parseSceneHUD } from './SceneHUDCard';
+import { extractEditorialMeta } from '../utils/editorialNotes';
 import { exportNovelToPDF, exportNovelToMarkdown } from '../utils/pdfExport';
 import { novelizeUserMessage, batchNovelizeMessages } from '../utils/geminiHelper';
 import {
@@ -43,7 +45,11 @@ export const NovelReaderView: React.FC<NovelReaderViewProps> = ({
   onUpdateChatMessages
 }) => {
   const [selectedScope, setSelectedScope] = useState<'current' | 'all'>('current');
-  const [theme, setTheme] = useState<ReaderTheme>('parchment');
+  const [theme, setTheme] = useState<ReaderTheme>(() =>
+    typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'dark'
+      ? 'dark'
+      : 'parchment'
+  );
   const [fontSize, setFontSize] = useState<'sm' | 'md' | 'lg' | 'xl'>('md');
   const [playerActionsMode, setPlayerActionsMode] = useState<PlayerActionsMode>('novelized');
   const [isExporting, setIsExporting] = useState(false);
@@ -62,6 +68,7 @@ export const NovelReaderView: React.FC<NovelReaderViewProps> = ({
   // Definiciones de paletas para los temas de lectura
   const themeStyles = {
     parchment: {
+      scopeClass: 'novel-theme-parchment',
       bg: 'bg-[#f4ecd8]',
       pageBg: 'bg-[#fdfaf3]',
       border: 'border-[#c5a059]/40',
@@ -72,6 +79,7 @@ export const NovelReaderView: React.FC<NovelReaderViewProps> = ({
       badgeBg: 'bg-[#c5a059]/20 text-[#2d201c]'
     },
     dark: {
+      scopeClass: 'novel-theme-dark',
       bg: 'bg-[#181210]',
       pageBg: 'bg-[#221815]',
       border: 'border-[#c5a059]/30',
@@ -82,6 +90,7 @@ export const NovelReaderView: React.FC<NovelReaderViewProps> = ({
       badgeBg: 'bg-[#e5a855]/20 text-[#e5a855]'
     },
     sepia: {
+      scopeClass: 'novel-theme-sepia',
       bg: 'bg-[#ebdec9]',
       pageBg: 'bg-[#f5ede0]',
       border: 'border-[#8b5a2b]/30',
@@ -92,6 +101,7 @@ export const NovelReaderView: React.FC<NovelReaderViewProps> = ({
       badgeBg: 'bg-[#8b5a2b]/20 text-[#362415]'
     },
     light: {
+      scopeClass: 'novel-theme-light',
       bg: 'bg-[#f7f7f9]',
       pageBg: 'bg-[#ffffff]',
       border: 'border-[#d0d0d8]',
@@ -280,7 +290,7 @@ export const NovelReaderView: React.FC<NovelReaderViewProps> = ({
 
   return (
     <div
-      className={`flex-1 flex flex-col h-full overflow-hidden ${currentTheme.bg} font-lora transition-colors duration-200`}
+      className={`${currentTheme.scopeClass} flex-1 flex flex-col h-full overflow-hidden ${currentTheme.bg} ${currentTheme.text} font-lora transition-colors duration-200`}
     >
       {/* Top Reader Controls Bar: Misma barra, altura y alineación que en el Modo Crónica */}
       <div
@@ -571,7 +581,7 @@ export const NovelReaderView: React.FC<NovelReaderViewProps> = ({
               {project.name}
             </h1>
             <p className={`font-cinzel text-xs md:text-sm tracking-wider uppercase ${currentTheme.subtext}`}>
-              Una crónica de tu campaña en los Reinos Olvidados
+              Crónica literaria de la campaña
             </p>
             <div className="flex justify-center items-center gap-4 text-xs mt-4 opacity-75 font-lora">
               <span>{totalWords.toLocaleString('es-ES')} palabras</span>
@@ -597,11 +607,13 @@ export const NovelReaderView: React.FC<NovelReaderViewProps> = ({
                 {/* Chapter Title */}
                 <div className="text-center pt-6 pb-2">
                   <div className="inline-block relative px-6 py-2">
-                    <span
-                      className={`font-cinzel text-xs tracking-widest uppercase ${currentTheme.subtext} block mb-1`}
-                    >
-                      Capítulo {cIdx + 1}
-                    </span>
+                    {!/^cap[ií]tulo\b/i.test(chapter.name.trim()) && (
+                      <span
+                        className={`font-cinzel text-xs tracking-widest uppercase ${currentTheme.subtext} block mb-1`}
+                      >
+                        Capítulo {cIdx + 1}
+                      </span>
+                    )}
                     <h2
                       className={`font-cinzel text-xl md:text-2xl font-bold ${currentTheme.accent} tracking-wider m-0`}
                     >
@@ -618,7 +630,9 @@ export const NovelReaderView: React.FC<NovelReaderViewProps> = ({
                       Este capítulo aún no contiene narración registrada.
                     </p>
                   ) : (
-                    visibleMessages.map((msg, mIdx) => {
+                    (() => {
+                      const firstModelPos = visibleMessages.findIndex(vm => vm.role === 'model');
+                      return visibleMessages.map((msg, mIdx) => {
                       const isUser = msg.role === 'user';
                       const msgKey = `${chapter.id}_${mIdx}`;
                       const isEditing = editingIdx === msgKey;
@@ -790,21 +804,58 @@ export const NovelReaderView: React.FC<NovelReaderViewProps> = ({
                         );
                       }
 
-                      // Turno del Narrador / Modelo
+                      // Turno del Narrador / Modelo (sin HUD, sin [OOC] ni Pendientes)
+                      const { narrativeText: cleanWithoutHud } = parseSceneHUD(
+                        stripStateTag(stripRollRequests(msg.content))
+                      );
+                      const { cleanedText: pureNovelText } = extractEditorialMeta(cleanWithoutHud);
+                      const formattedNovel = formatNarrativeText(pureNovelText);
+                      if (!formattedNovel.trim()) return null;
+
+                      const isChapterOpening = mIdx === firstModelPos;
+                      const firstLine = formattedNovel
+                        .split('\n')
+                        .map(l => l.trim())
+                        .find(Boolean) || '';
+                      const cleanFirstLine = firstLine.replace(/[*_~`]/g, '').trim();
+                      const firstLineNum =
+                        formattedNovel.split('\n').findIndex(l => l.trim().length > 0) + 1;
+                      const shouldDropCap =
+                        isChapterOpening &&
+                        !/^[—–\-"«“]/.test(cleanFirstLine) &&
+                        /^[A-ZÁÉÍÓÚÑÜ]/.test(cleanFirstLine) &&
+                        cleanFirstLine.length >= 65;
+
                       return (
                         <div key={mIdx} className={`${fontSizeClasses[fontSize]} text-left sm:text-justify`}>
                           <div className="markdown-body narrative-body space-y-4">
                             <ReactMarkdown
                               components={{
-                                p: ({ children }) => {
+                                p: ({ node, children }) => {
                                   const str = Array.isArray(children)
                                     ? children.map(c => (typeof c === 'string' ? c : '')).join('')
                                     : typeof children === 'string'
                                     ? children
                                     : '';
-                                  const isDialogue = /^[—–\-"«]/.test(str.trim());
+                                  const trimmed = str.trim();
+                                  const isDialogue = /^[—–\-"«“]/.test(trimmed);
+                                  const nodeLine: number | undefined = (node as any)?.position?.start?.line;
+                                  const applyDropCap =
+                                    shouldDropCap &&
+                                    !isDialogue &&
+                                    (nodeLine === undefined || nodeLine === firstLineNum);
                                   return (
-                                    <p className={isDialogue ? 'narrative-dialogue' : undefined}>{children}</p>
+                                    <p
+                                      className={
+                                        isDialogue
+                                          ? 'narrative-dialogue'
+                                          : applyDropCap
+                                            ? 'narrative-dropcap'
+                                            : undefined
+                                      }
+                                    >
+                                      {children}
+                                    </p>
                                   );
                                 },
                                 strong: ({ children }) => <strong className="narrative-strong">{children}</strong>,
@@ -814,12 +865,13 @@ export const NovelReaderView: React.FC<NovelReaderViewProps> = ({
                                 )
                               }}
                             >
-                              {formatNarrativeText(stripStateTag(stripRollRequests(msg.content)))}
+                              {formattedNovel}
                             </ReactMarkdown>
                           </div>
                         </div>
                       );
-                    })
+                    });
+                    })()
                   )}
                 </div>
 
@@ -833,7 +885,7 @@ export const NovelReaderView: React.FC<NovelReaderViewProps> = ({
 
           {/* Book Epilogue Footer */}
           <div className="text-center pt-10 mt-auto border-t border-dashed border-current/20 text-xs opacity-60 font-cinzel tracking-wider">
-            Fin de la Crónica Registrada • Forgotten Realms GM Studio
+            Fin de la crónica registrada · GM Studio
           </div>
         </div>
       </div>

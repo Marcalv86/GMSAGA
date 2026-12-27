@@ -397,13 +397,70 @@ html[data-theme='dark'] .narrative-body {
 .narrative-body p.narrative-dropcap::first-letter {
   font-family: 'Cinzel', Georgia, serif;
   float: left;
-  font-size: 3.1rem;
+  font-size: 2.85rem;
   line-height: 0.82;
-  padding-right: 0.45rem;
-  padding-top: 0.22rem;
+  padding-right: 0.22rem;
+  padding-top: 0.16rem;
   padding-bottom: 0.04rem;
   color: var(--accent);
   font-weight: 700;
+}
+
+/* Temas de papel aislados para Modo Novela (garantizan contraste perfecto incluso si la app está en modo opuesto) */
+.novel-theme-parchment {
+  --bg-color: #f4ecd8;
+  --surface: #fdfaf3;
+  --surface-soft: #f0e6cf;
+  --text-primary: #2d201c;
+  --text-secondary: #5e473c;
+  --accent: #8b0000;
+  --on-accent: #fdfaf3;
+  --glass: rgba(139, 90, 43, 0.07);
+  --glass-border: rgba(197, 160, 89, 0.35);
+  --bronze: #a9813f;
+  color-scheme: light;
+}
+
+.novel-theme-sepia {
+  --bg-color: #ebdec9;
+  --surface: #f5ede0;
+  --surface-soft: #e6d7be;
+  --text-primary: #362415;
+  --text-secondary: #614532;
+  --accent: #702910;
+  --on-accent: #f5ede0;
+  --glass: rgba(112, 41, 16, 0.07);
+  --glass-border: rgba(139, 90, 43, 0.3);
+  --bronze: #8b5a2b;
+  color-scheme: light;
+}
+
+.novel-theme-light {
+  --bg-color: #f7f7f9;
+  --surface: #ffffff;
+  --surface-soft: #ededf0;
+  --text-primary: #242426;
+  --text-secondary: #5c5c66;
+  --accent: #6b1d1d;
+  --on-accent: #ffffff;
+  --glass: rgba(36, 36, 38, 0.05);
+  --glass-border: rgba(36, 36, 38, 0.14);
+  --bronze: #8a6d3b;
+  color-scheme: light;
+}
+
+.novel-theme-dark {
+  --bg-color: #181210;
+  --surface: #221815;
+  --surface-soft: #1a1310;
+  --text-primary: #e6dbcf;
+  --text-secondary: #b3a293;
+  --accent: #e5a855;
+  --on-accent: #1a1310;
+  --glass: rgba(229, 168, 85, 0.08);
+  --glass-border: rgba(229, 168, 85, 0.24);
+  --bronze: #c9a05a;
+  color-scheme: dark;
 }
 
 /* Evita que notas breves entre comillas invertidas rompan el tono literario con Courier duro */

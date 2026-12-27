@@ -412,19 +412,15 @@ export const SceneHUDCard: React.FC<SceneHUDCardProps> = ({ hud }) => {
 
   return (
     <div className="w-full mb-3.5 rounded-xl border border-[var(--glass-border)] bg-[color-mix(in_srgb,var(--surface-soft)_72%,var(--bg-color))] px-4 py-2.5 text-xs font-lora space-y-1.5 border-l-[3px] border-l-[var(--accent)] select-text">
-      <div className="font-cinzel font-bold text-[11px] sm:text-xs tracking-[0.03em] text-[var(--accent)] flex flex-wrap items-center gap-x-2 gap-y-1 leading-snug">
+      <div className="font-cinzel font-bold text-[11px] sm:text-xs tracking-[0.03em] text-[var(--accent)] flex flex-wrap items-center gap-x-3.5 gap-y-1.5 leading-snug">
         {headerChips.map((chip, i) => (
-          <React.Fragment key={`${chip.kind}-${i}`}>
-            {i > 0 && (
-              <span className="text-[var(--text-secondary)] opacity-45 select-none" aria-hidden="true">
-                ·
-              </span>
-            )}
-            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <HudChipIcon kind={chip.kind} />
-              <span>{chip.text}</span>
-            </span>
-          </React.Fragment>
+          <span
+            key={`${chip.kind}-${i}`}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <HudChipIcon kind={chip.kind} />
+            <span>{chip.text}</span>
+          </span>
         ))}
       </div>
 
