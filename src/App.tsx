@@ -139,7 +139,6 @@ import {
   cupoDiarioAgotado,
   getBackgroundTaskModel
 } from './utils/geminiHelper';
-import { esModeloLocal, nombreModeloLocal } from './utils/localGemma';
 import { convertirChatAArchivoDeConsulta, buscarArchivoDeCapitulo, desarchivarCapitulo } from './utils/chapterArchiver';
 import { backgroundHeartbeat } from './utils/backgroundHeartbeat';
 import { guardarMesa, leerMesa, hayMensajesSinLeerEnMesa, marcarMesaLeida, MensajeDeMesa } from './utils/mesaStorage';
@@ -6776,7 +6775,7 @@ export default function App() {
                       aria-label="Desmarcar capítulo archivado"
                       className={`inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded transition-all cursor-pointer ${
                         isSelected
-                          ? 'bg-black/20 hover:bg-black/40 text-white'
+                          ? 'bg-black/15 hover:bg-black/25 text-[var(--on-accent)]'
                           : 'bg-teal-500/15 hover:bg-teal-500/30 text-teal-700 dark:text-teal-300'
                       }`}
                     >
@@ -6800,7 +6799,7 @@ export default function App() {
                             void handleUnarchiveChat(c);
                           }}
                           className={`opacity-0 group-hover:opacity-100 p-1 text-xs hover:scale-110 transition-all cursor-pointer ${
-                            isSelected ? 'text-white/80 hover:text-white' : 'text-amber-600 hover:text-amber-700'
+                            isSelected ? 'text-[var(--on-accent)]/80 hover:text-[var(--on-accent)]' : 'text-amber-600 hover:text-amber-700'
                           }`}
                           title="Desmarcar capítulo archivado para seguir jugando"
                           aria-label="Desmarcar capítulo"
@@ -6815,7 +6814,7 @@ export default function App() {
                             void handleArchiveChatAsFile(c);
                           }}
                           className={`opacity-0 group-hover:opacity-100 p-1 text-xs hover:scale-110 transition-all cursor-pointer ${
-                            isSelected ? 'text-white/80 hover:text-white' : 'text-teal-600 hover:text-teal-700'
+                            isSelected ? 'text-[var(--on-accent)]/80 hover:text-[var(--on-accent)]' : 'text-teal-600 hover:text-teal-700'
                           }`}
                           title="Archivar como documento de consulta (On-Demand)"
                           aria-label="Archivar capítulo"
@@ -6832,7 +6831,7 @@ export default function App() {
                       handleDeleteChat(c.id);
                     }}
                     className={`opacity-70 md:opacity-0 group-hover:opacity-100 p-1 text-xs hover:scale-110 transition-all cursor-pointer ${
-                      isSelected ? 'text-white/80 hover:text-white' : 'text-red-600 hover:text-red-700'
+                      isSelected ? 'text-[var(--on-accent)]/80 hover:text-[var(--on-accent)]' : 'text-red-600 hover:text-red-700'
                     }`}
                     title="Borrar sesión"
                     aria-label="Borrar sesión"
@@ -6887,9 +6886,9 @@ export default function App() {
           debajo de la barra: empuja la escena hacia abajo en vez de taparla.
         */}
         {storageWarning && (
-          <div className="shrink-0 border-b border-amber-300 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/40 text-amber-950 dark:text-amber-100 px-3 py-2 flex items-start gap-2.5 text-xs font-lora">
-            <TriangleAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-400" />
-            <span className="flex-1">{storageWarning}</span>
+          <div className="shrink-0 border-b border-amber-400/40 dark:border-amber-800/50 bg-amber-50/90 dark:bg-amber-950/35 text-amber-950 dark:text-amber-100 px-3 py-1.5 flex items-center gap-2 text-[11px] leading-snug font-lora">
+            <TriangleAlert className="w-3.5 h-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
+            <span className="flex-1 min-w-0 truncate sm:whitespace-normal">{storageWarning}</span>
             <button
               onClick={() => {
                 try {
@@ -6897,7 +6896,7 @@ export default function App() {
                 } catch {}
                 setStorageWarning(null);
               }}
-              className="shrink-0 min-w-[32px] min-h-[32px] flex items-center justify-center text-amber-800 hover:text-amber-950 dark:text-amber-300 dark:hover:text-amber-100 cursor-pointer"
+              className="shrink-0 min-w-[28px] min-h-[28px] flex items-center justify-center rounded hover:bg-amber-200/50 dark:hover:bg-amber-900/50 text-amber-800 hover:text-amber-950 dark:text-amber-300 dark:hover:text-amber-100 cursor-pointer"
               title="Entendido"
               aria-label="Entendido"
             >
@@ -6972,8 +6971,7 @@ export default function App() {
             >
               <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
               <span className="truncate font-semibold text-[11px] sm:text-xs hidden sm:inline">
-                {AVAILABLE_MODELS.find(m => m.id === currentActiveModel)?.name ||
-                  (esModeloLocal(currentActiveModel) ? nombreModeloLocal(currentActiveModel) : currentActiveModel)}
+                {AVAILABLE_MODELS.find(m => m.id === currentActiveModel)?.name || currentActiveModel}
               </span>
             </button>
           </div>

@@ -21,6 +21,9 @@ import {
   BACKUP_MODEL_ID,
   DEFAULT_MODEL_ID,
   DEFAULT_BACKGROUND_MODEL_ID,
+  TOPE_TOKENS_POR_MINUTO,
+  AVISO_TOKENS_POR_MINUTO,
+  PRESUPUESTO_FRAGMENTOS_CONSULTA,
   isModelDeprecated,
   sanitizeModelId,
   esModeloAbierto,
@@ -30,23 +33,18 @@ import {
   setStoredModel,
   getStoredBackgroundModel,
   setStoredBackgroundModel,
+  getStoredHistoryWindow,
+  setStoredHistoryWindow,
   getThinkingBudgetConfig,
   getModelFailoverChain,
   cadenaSinGastarCuotaDeJuego,
   modelosParaElDirector
 } from './geminiHelper';
-import {
-  esNombreGemma4Local,
-  esModeloLocal,
-  parseLocalModelId,
-  formatearNombreLocalGemma,
-  guardarModelosLocales,
-  leerModelosLocalesGuardados,
-  convertirContenidoAMensajes
-} from './localGemma';
 import { sanitizeProjectsForLocalStorage } from './fileStorage';
+import { vaDeConsultaPorDefecto, UMBRAL_DE_CONSULTA_POR_DEFECTO } from '../types';
+import { detectarDisparadoresDeTurno, consultaDelTurno } from './localSearch';
 
-test('Gemma 4 only: non-Gemma models are excluded and migrate cleanly to Gemma 4 defaults', () => {
+test('Gemma 4 API only: non-Gemma and legacy local models migrate cleanly to Gemma 4 API defaults', () => {
   store.clear();
   assert.equal(DEFAULT_MODEL_ID, 'gemma-4-31b-it');
   assert.equal(DEFAULT_BACKGROUND_MODEL_ID, 'gemma-4-26b-a4b-it');
@@ -61,40 +59,97 @@ test('Gemma 4 only: non-Gemma models are excluded and migrate cleanly to Gemma 4
     ['gemma-4-26b-a4b-it', 'gemma-4-31b-it']
   );
 
-  // Non-Gemma models are deprecated / rejected
+  // Non-Gemma and local PC models are deprecated / rejected
   assert.equal(isModelDeprecated('gemini-4-hydrogen'), true);
   assert.equal(isModelDeprecated('gemini-4-neon'), true);
   assert.equal(isModelDeprecated('gemini-3.1-flash-lite'), true);
+  assert.equal(isModelDeprecated('local:ollama:gemma4:12b'), true);
   assert.equal(isModelDeprecated('gemma-4-31b-it'), false);
   assert.equal(isModelDeprecated('gemma-4-26b-a4b-it'), false);
-  assert.equal(isModelDeprecated('local:ollama:gemma4:12b'), false);
 
   assert.equal(sanitizeModelId('gemini-4-hydrogen'), 'gemma-4-31b-it');
   assert.equal(sanitizeModelId('gemini-4-neon'), 'gemma-4-31b-it');
+  assert.equal(sanitizeModelId('local:ollama:gemma4:12b'), 'gemma-4-31b-it');
   assert.equal(sanitizeModelId('gemini-3.1-flash-lite', DEFAULT_BACKGROUND_MODEL_ID), 'gemma-4-26b-a4b-it');
   assert.equal(sanitizeModelId('gemma-4-31b-it'), 'gemma-4-31b-it');
   assert.equal(sanitizeModelId('gemma-4-26b-a4b-it'), 'gemma-4-26b-a4b-it');
-  assert.equal(sanitizeModelId('local:ollama:gemma4:12b'), 'local:ollama:gemma4:12b');
 });
 
-test('getStoredModel and getStoredBackgroundModel persist Gemma 4 API & local models and migrate legacy Gemini IDs', () => {
+test('15k TPM Gemma 4 budget defaults and compact history window', () => {
+  store.clear();
+  assert.equal(TOPE_TOKENS_POR_MINUTO, 15000);
+  assert.equal(AVISO_TOKENS_POR_MINUTO, 12000);
+  assert.equal(PRESUPUESTO_FRAGMENTOS_CONSULTA, 4500);
+  assert.equal(getStoredHistoryWindow(), '8');
+
+  setStoredHistoryWindow('6');
+  assert.equal(getStoredHistoryWindow(), '6');
+  setStoredHistoryWindow('all');
+  assert.equal(getStoredHistoryWindow(), 'all');
+});
+
+test('vaDeConsultaPorDefecto defaults medium/large docs to onDemand while keeping tiny notes & index always present', () => {
+  assert.equal(UMBRAL_DE_CONSULTA_POR_DEFECTO, 2500);
+  assert.equal(vaDeConsultaPorDefecto({ name: 'Luskan.md', content: 'A'.repeat(3000), category: 'lore' }), true);
+  assert.equal(vaDeConsultaPorDefecto({ name: 'Ficha_PJ.md', content: 'A'.repeat(4000), category: 'sheet_pj' }), true);
+  assert.equal(vaDeConsultaPorDefecto({ name: 'Ficha_corta.md', content: 'A'.repeat(1800), category: 'sheet_pj' }), false);
+  assert.equal(vaDeConsultaPorDefecto({ name: 'Nota_rapida.md', content: 'A'.repeat(900), category: 'lore' }), false);
+  assert.equal(vaDeConsultaPorDefecto({ name: 'Indice.md', content: 'A'.repeat(6000), category: 'index' }), false);
+  assert.equal(vaDeConsultaPorDefecto({ name: 'Oraculo.md', content: 'A'.repeat(6000), category: 'oracle' }), false);
+});
+
+test('detectarDisparadoresDeTurno and consultaDelTurno trigger on @archivo, [consulta: tema], TTRPG intents, and "." continuation', () => {
+  const explicito = detectarDisparadoresDeTurno(
+    'Saco la daga y miro el símbolo de @Bregan_Daerthe [consulta: veneno drow]',
+    ''
+  );
+  assert.ok(explicito.explicitos.includes('Bregan_Daerthe'));
+  assert.ok(explicito.explicitos.includes('veneno drow'));
+  assert.ok(explicito.categorias.some(c => /combate/i.test(c)));
+
+  const continuacion = detectarDisparadoresDeTurno(
+    '.',
+    '📍 Posada del Mástil Roto · Luskan\n👥 Jarlaxle, Kimmuriel\nJarlaxle deja caer una moneda y saca una espada sobre la mesa mientras el viento golpea el puerto.'
+  );
+  assert.ok(continuacion.categorias.some(c => /combate/i.test(c)));
+
+  const idiomasObj = detectarDisparadoresDeTurno('Toco el violín y respondo en infracomún', '');
+  assert.ok(idiomasObj.categorias.some(c => /idioma|objeto/i.test(c)));
+  assert.ok(idiomasObj.terminosExtra.some(t => /idioma|inventario|equipo/i.test(t)));
+
+  const consulta = consultaDelTurno({
+    textoJugadora: 'Rezo a Tymora y lanzo un conjuro de curación mientras miro el muelle.',
+    ultimaNarracion: 'La niebla cubre el muelle.',
+    lugarActual: 'Muelles de Luskan',
+    presentesActuales: ['Jarlaxle'],
+    nombres: ['Aryendell']
+  });
+  assert.ok(consulta.includes('Muelles de Luskan'));
+  assert.ok(consulta.includes('Jarlaxle'));
+  assert.ok(/conjuro|hechizo/i.test(consulta));
+  assert.ok(/panteón|deidad|fe/i.test(consulta));
+});
+
+test('getStoredModel and getStoredBackgroundModel persist Gemma 4 API models and migrate legacy IDs', () => {
   store.clear();
   store.set('gemini_model', 'gemini-4-neon');
+  assert.equal(getStoredModel(), 'gemma-4-31b-it');
+
+  store.set('gemini_model', 'local:ollama:gemma4:12b');
   assert.equal(getStoredModel(), 'gemma-4-31b-it');
 
   store.set('gemini_background_model', 'gemini-3.1-flash-lite');
   assert.equal(getStoredBackgroundModel(), 'gemma-4-26b-a4b-it');
 
-  setStoredModel('local:ollama:gemma4:12b');
-  assert.equal(getStoredModel(), 'local:ollama:gemma4:12b');
+  setStoredModel('gemma-4-26b-a4b-it');
+  assert.equal(getStoredModel(), 'gemma-4-26b-a4b-it');
 
-  setStoredBackgroundModel('gemma-4-26b-a4b-it');
-  assert.equal(getStoredBackgroundModel(), 'gemma-4-26b-a4b-it');
+  setStoredBackgroundModel('gemma-4-31b-it');
+  assert.equal(getStoredBackgroundModel(), 'gemma-4-31b-it');
 });
 
-test('modelosParaElDirector returns ONLY Gemma 4 models (detected local PC models + Gemma 4 API)', () => {
+test('modelosParaElDirector returns ONLY Gemma 4 API models (never Gemini or local models)', () => {
   store.clear();
-  // Even if an old catalog had gemini-* models, they must NEVER appear in Habla con el GM
   store.set(
     'gmstudio_catalogo_modelos',
     JSON.stringify({
@@ -105,27 +160,17 @@ test('modelosParaElDirector returns ONLY Gemma 4 models (detected local PC model
       ]
     })
   );
-  guardarModelosLocales([
-    {
-      id: 'local:ollama:gemma4:12b',
-      rawName: 'gemma4:12b',
-      name: 'Gemma 4 12B (Ollama)',
-      backend: 'ollama',
-      endpoint: 'http://localhost:11434',
-      sizeLabel: '12B'
-    }
-  ]);
 
   const lista = modelosParaElDirector();
   assert.deepEqual(
     lista.map(m => m.id),
-    ['local:ollama:gemma4:12b', 'gemma-4-26b-a4b-it', 'gemma-4-31b-it']
+    ['gemma-4-26b-a4b-it', 'gemma-4-31b-it']
   );
-  assert.equal(lista[0].local, true);
   assert.equal(lista.some(m => m.id.startsWith('gemini-')), false);
+  assert.equal(lista.some(m => m.id.startsWith('local:')), false);
 });
 
-test('Gemma 4 failover chains stay strictly within Gemma 4 (no Gemini fallback)', () => {
+test('Gemma 4 failover chains stay strictly within Gemma 4 API (no Gemini fallback)', () => {
   store.clear();
   assert.deepEqual(getModelFailoverChain('gemma-4-31b-it'), [
     'gemma-4-31b-it',
@@ -139,14 +184,12 @@ test('Gemma 4 failover chains stay strictly within Gemma 4 (no Gemini fallback)'
     'gemma-4-26b-a4b-it',
     'gemma-4-31b-it'
   ]);
-  // Local model without API keys stays purely local
-  assert.deepEqual(getModelFailoverChain('local:ollama:gemma4:12b'), ['local:ollama:gemma4:12b']);
 });
 
 test('Gemma 4 thinkingLevel mapping and sampling params', () => {
   assert.equal(esModeloAbierto('gemma-4-31b-it'), true);
   assert.equal(esGemma4('gemma-4-31b-it'), true);
-  assert.equal(esGemma4('local:ollama:gemma4:12b'), true);
+  assert.equal(esGemma4('gemma-4-26b-a4b-it'), true);
   assert.equal(supportsSamplingParams('gemma-4-31b-it'), true);
   assert.equal(supportsSamplingParams('gemma-4-26b-a4b-it'), true);
 
@@ -163,49 +206,6 @@ test('Gemma 4 thinkingLevel mapping and sampling params', () => {
     thinkingLevel: ThinkingLevel.HIGH
   });
   assert.equal(getThinkingBudgetConfig('AUTO', 'gemma-4-31b-it'), undefined);
-});
-
-test('localGemma recognizes gemma4:12b and converts chat payloads cleanly', () => {
-  store.clear();
-  assert.equal(esNombreGemma4Local('gemma4:12b'), true);
-  assert.equal(esNombreGemma4Local('gemma4:e4b'), true);
-  assert.equal(esNombreGemma4Local('gemma-4-12b-it'), true);
-  assert.equal(esNombreGemma4Local('gemma4:26b-a4b'), true);
-  assert.equal(esNombreGemma4Local('gemma2:9b'), false);
-  assert.equal(esNombreGemma4Local('llama3:8b'), false);
-
-  assert.equal(esModeloLocal('local:ollama:gemma4:12b'), true);
-  assert.equal(esModeloLocal('gemma-4-31b-it'), false);
-  assert.deepEqual(parseLocalModelId('local:ollama:gemma4:12b'), {
-    backend: 'ollama',
-    rawName: 'gemma4:12b'
-  });
-  assert.equal(formatearNombreLocalGemma('gemma4:12b', 'ollama'), 'Gemma 4 12B (Ollama)');
-  assert.equal(formatearNombreLocalGemma('gemma-4-12b-it', 'openai'), 'Gemma 4 12B (Local)');
-
-  guardarModelosLocales([
-    {
-      id: 'local:ollama:gemma4:12b',
-      rawName: 'gemma4:12b',
-      name: 'Gemma 4 12B (Ollama)',
-      backend: 'ollama',
-      endpoint: 'http://localhost:11434'
-    }
-  ]);
-  assert.equal(leerModelosLocalesGuardados().length, 1);
-
-  const msgs = convertirContenidoAMensajes(
-    [
-      { role: 'user', parts: [{ text: 'Hola' }] },
-      { role: 'model', parts: [{ text: 'El viento sopla.' }] }
-    ],
-    'Eres el GM.'
-  );
-  assert.deepEqual(msgs, [
-    { role: 'system', content: 'Eres el GM.' },
-    { role: 'user', content: 'Hola' },
-    { role: 'assistant', content: 'El viento sopla.' }
-  ]);
 });
 
 test('3 living documents schema (Cuaderno del GM — privado with Reparto table, Ficha viva, Bitácora)', async () => {
@@ -305,8 +305,17 @@ test('definitive system directives provide generic Modo Novela Ligero default an
 
   assert.match(DEFAULT_DM_INSTRUCTIONS, /Modo Novela Ligero \(Genérico\)/);
   assert.doesNotMatch(DEFAULT_DM_INSTRUCTIONS, /Aryendell|Luskan|Faerûn|Harptos/i);
+  assert.match(DEFAULT_DM_INSTRUCTIONS, /Combate vivo y cifras ocultas/);
+  assert.match(DEFAULT_DM_INSTRUCTIONS, /Misterios que se ganan, no se regalan/);
+  assert.match(DEFAULT_DM_INSTRUCTIONS, /En los descansos/);
+  assert.match(DEFAULT_DM_INSTRUCTIONS, /Ahorro de cuota/);
+
   assert.match(FAERUN_NOVELA_DM_INSTRUCTIONS, /Faerûn \(Modo Novela Ligero\)/);
-  assert.match(FAERUN_NOVELA_DM_INSTRUCTIONS, /Aryendell/);
+  assert.doesNotMatch(FAERUN_NOVELA_DM_INSTRUCTIONS, /Aryendell|Luskan/i);
+  assert.match(FAERUN_NOVELA_DM_INSTRUCTIONS, /decenas/);
+  assert.match(FAERUN_NOVELA_DM_INSTRUCTIONS, /Combate vivo y cifras ocultas/);
+  assert.match(FAERUN_NOVELA_DM_INSTRUCTIONS, /En los descansos/);
+  assert.match(FAERUN_NOVELA_DM_INSTRUCTIONS, /Ahorro de cuota/);
   assert.match(CORE_INTERFACE_PROTOCOLS, /Cuaderno del GM — privado/);
 });
 

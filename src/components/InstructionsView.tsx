@@ -197,15 +197,20 @@ export const InstructionsView: React.FC<{
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 self-end sm:self-auto flex-wrap">
+          <div className="flex items-center gap-1.5 self-end sm:self-auto shrink-0">
             <span
-              className={`text-[11px] font-cinzel font-bold px-2.5 py-0.5 rounded-full border shadow-2xs ${
+              className={`inline-flex items-center gap-1.5 text-[11px] font-cinzel font-bold whitespace-nowrap ${
                 manualDmRolls
-                  ? 'bg-amber-500/20 text-amber-800 dark:text-amber-200 border-amber-500/50'
-                  : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-500/40'
+                  ? 'text-amber-800 dark:text-amber-300'
+                  : 'text-emerald-800 dark:text-emerald-300'
               }`}
             >
-              {manualDmRolls ? '🎲 Modo Manual Activo' : '⚡ Modo Automático (Por defecto)'}
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  manualDmRolls ? 'bg-amber-600 dark:bg-amber-400' : 'bg-emerald-600 dark:bg-emerald-400'
+                }`}
+              />
+              {manualDmRolls ? 'Modo manual activo' : 'Modo automático'}
             </span>
           </div>
         </div>
@@ -241,7 +246,7 @@ export const InstructionsView: React.FC<{
       </div>
 
       {/* SECCIÓN EDITABLE: DIRECTIVAS DE CAMPAÑA, LORE, SISTEMA Y ESTILO */}
-      <div className="bg-[var(--sidebar-bg)] border-l-4 border-[var(--accent)] p-4 md:p-6 rounded-lg shadow-sm mb-6">
+      <div className="bg-[var(--sidebar-bg)] border border-[var(--glass-border)] p-4 md:p-6 rounded-xl shadow-xs mb-6">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4">
           <div>
             <h3 className="font-cinzel text-lg md:text-xl m-0 text-[var(--accent)] flex items-center gap-2">

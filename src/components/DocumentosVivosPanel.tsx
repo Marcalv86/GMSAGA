@@ -176,12 +176,12 @@ const Documento: React.FC<{
                     {sec.titulo}
                   </span>
                   {tieneEntradas ? (
-                    <span className="ml-auto text-[10px] font-cinzel font-bold px-2 py-0.5 rounded-full bg-[var(--accent)]/10 text-[var(--accent)] shrink-0">
+                    <span className="ml-auto text-[11px] font-cinzel font-semibold tabular-nums text-[var(--text-secondary)] shrink-0 whitespace-nowrap">
                       {sec.entradas} {sec.entradas === 1 ? 'entrada' : 'entradas'}
                     </span>
                   ) : (
                     <span className="ml-auto text-[10px] text-[var(--text-secondary)] italic opacity-60 shrink-0">
-                      (vacío)
+                      vacío
                     </span>
                   )}
                 </button>

@@ -222,7 +222,7 @@ export function suscribirseALlamadas(cb: (l: LlamadaRegistrada[]) => void): () =
  * eso se enseña con «≈» y solo cuando la API no ha dado la cuenta de verdad.
  */
 export const CARACTERES_POR_FICHA = 3.7;
-export const TECHO_FICHAS_POR_MINUTO = 250000;
+export const TECHO_FICHAS_POR_MINUTO = 15000;
 
 export function fichasAproximadas(caracteres?: number): number | undefined {
   if (caracteres === undefined || !Number.isFinite(caracteres)) return undefined;

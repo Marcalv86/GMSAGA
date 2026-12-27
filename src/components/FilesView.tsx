@@ -1,8 +1,8 @@
 import React, { useState, useRef, useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { Project, ProjectFile, FileCategory, viajaSiemprePorCategoria, vaDeConsultaPorDefecto } from '../types';
-import { classifyFileAuto, CARACTERES_POR_TOKEN, TOPE_TOKENS_POR_MINUTO } from '../utils/geminiHelper';
-import { leerPuentesDelMapa, recuperar } from '../utils/localSearch';
+import { classifyFileAuto, CARACTERES_POR_TOKEN, TOPE_TOKENS_POR_MINUTO, PRESUPUESTO_FRAGMENTOS_CONSULTA } from '../utils/geminiHelper';
+import { detectarDisparadoresDeTurno, leerPuentesDelMapa, normalizarTexto, recuperar } from '../utils/localSearch';
 
 import {
   BookOpen,
@@ -193,29 +193,53 @@ export const FilesView: React.FC<{
       ),
     [files]
   );
+  const disparadoresPrueba = useMemo(
+    () => (pruebaBusqueda.trim().length >= 2 ? detectarDisparadoresDeTurno(pruebaBusqueda) : null),
+    [pruebaBusqueda]
+  );
+
   const resultadosPrueba = useMemo(() => {
-    if (pruebaBusqueda.trim().length < 3 || !archivosBuscables.length) return [];
-    // Con los mismos puentes que en partida: si el probador busca distinto que
-    // el juego, no sirve para probar nada.
-    // Con los mismos puentes que en partida —y leídos del mismo sitio—: si el
-    // probador busca distinto que el juego, no sirve para probar nada.
+    if (pruebaBusqueda.trim().length < 2 || !archivosBuscables.length) return [];
     const mapa = files.find(f => f.name?.includes('Red Semántica'));
     const puentes = leerPuentesDelMapa(mapa?.content);
     const lugarActivo = project?.timeline?.length
       ? [...project.timeline].reverse().find(t => t.lugar)?.lugar
       : undefined;
-    const archivosFijados = files.filter(f => f.pinnedToScene).map(f => f.id);
+    const disp = detectarDisparadoresDeTurno(pruebaBusqueda);
+    const porMencion = disp.explicitos.length
+      ? archivosBuscables
+          .filter(f => {
+            const normName = normalizarTexto(f.name);
+            const normTags = normalizarTexto(f.etiquetasBusqueda || '');
+            return disp.explicitos.some(exp => {
+              const needle = normalizarTexto(exp);
+              return needle.length >= 2 && (normName.includes(needle) || normTags.includes(needle));
+            });
+          })
+          .map(f => f.id)
+      : [];
+    const archivosFijados = Array.from(
+      new Set([...files.filter(f => f.pinnedToScene).map(f => f.id), ...porMencion])
+    );
+    const consultaPrueba = [
+      ...disp.explicitos,
+      ...disp.explicitos,
+      pruebaBusqueda,
+      ...disp.terminosExtra
+    ]
+      .filter(Boolean)
+      .join(' ');
     return recuperar(
       archivosBuscables,
-      pruebaBusqueda,
-      4000,
+      consultaPrueba,
+      PRESUPUESTO_FRAGMENTOS_CONSULTA,
       puentes.length ? puentes : project?.memory?.puentes_de_busqueda,
       {
         lugarActual: lugarActivo,
         archivosFijados
       }
     );
-  }, [pruebaBusqueda, archivosBuscables, files, project?.timeline]);
+  }, [pruebaBusqueda, archivosBuscables, files, project?.timeline, project?.memory?.puentes_de_busqueda]);
 
   const filteredFiles = useMemo(() => {
     return files.filter(f => {
@@ -427,62 +451,78 @@ export const FilesView: React.FC<{
         </div>
       )}
 
-      {/* Probador de la búsqueda. Los archivos de consulta ya no viajan enteros:
-          la app busca en ellos cada turno. Poder ver QUÉ encontraría es lo que
-          convierte «no lo ha usado» en «no lo ha encontrado, y por esto». */}
-      {archivosBuscables.length > 0 && (
-        <div className="mb-6 rounded-lg border border-[var(--user-border)] bg-[var(--surface-soft)] p-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-cinzel font-bold text-xs text-[var(--accent)] flex items-center gap-1.5">
-              <Search className="w-3.5 h-3.5" /> Probar la búsqueda
-            </span>
-            <span className="text-[11px] text-[var(--text-secondary)]">
-              en {archivosBuscables.length}{' '}
-              {archivosBuscables.length === 1 ? 'archivo de consulta' : 'archivos de consulta'}
-            </span>
+      {/* Disparadores de consulta + probador local (0 peticiones API) */}
+      <div className="mb-6 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-soft)] p-4 space-y-2.5">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div className="font-cinzel font-bold text-xs text-[var(--accent)] flex items-center gap-1.5">
+            <Search className="w-3.5 h-3.5" /> Disparadores de consulta automática (Modo 15k TPM)
           </div>
-          <input
-            value={pruebaBusqueda}
-            onChange={e => setPruebaBusqueda(e.target.value)}
-            placeholder="Escribe como en la partida: «me ha mordido una serpiente»"
-            className="mt-2 w-full bg-[var(--bg-color)] border border-[var(--user-border)] rounded px-2.5 py-1.5 text-sm font-lora outline-none focus:border-[var(--accent)]"
-          />
-          {pruebaBusqueda.trim().length > 2 && (
-            <div className="mt-2 space-y-1.5">
-              {resultadosPrueba.length === 0 && (
-                <p className="text-[11px] text-[var(--text-secondary)] italic m-0">
-                  Nada. Busca por las palabras que usa el libro: encuentra nombres propios y términos
-                  escritos, no sinónimos.
-                </p>
-              )}
-              {resultadosPrueba.map((r, i) => (
-                <div key={i} className="rounded border border-[var(--glass-border)] bg-[var(--bg-color)] p-2">
-                  <div className="text-[11px] font-cinzel font-bold text-[var(--accent)] flex items-center justify-between gap-2">
-                    <span className="truncate">
-                      {r.fragmento.fileName}
-                      {r.fragmento.titulo ? ` › ${r.fragmento.titulo}` : ''}
-                    </span>
-                    {files.find(f => f.name === r.fragmento.fileName)?.pinnedToScene && (
-                      <span className="shrink-0 text-[9px] bg-amber-100 text-amber-900 border border-amber-300 px-1 py-0.5 rounded font-cinzel font-bold">
-                        📍 Escenario Activo
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-[var(--text-secondary)] m-0 mt-0.5 line-clamp-3">
-                    {r.fragmento.texto.slice(0, 260)}…
-                  </p>
-                </div>
-              ))}
-            </div>
-          )}
+          <span className="text-[11px] text-[var(--text-secondary)] tabular-nums">
+            {archivosBuscables.length}{' '}
+            {archivosBuscables.length === 1 ? 'archivo de consulta' : 'archivos de consulta'} · tope {(PRESUPUESTO_FRAGMENTOS_CONSULTA / 1000).toFixed(1).replace('.', ',')}k car./turno
+          </span>
         </div>
-      )}
+        <p className="text-xs text-[var(--text-secondary)] m-0 leading-relaxed">
+          Gemma 4 no decide por su cuenta cuándo abrir un archivo: la app dispara la consulta automáticamente antes de cada turno al detectar <strong>nombres propios, lugar (📍) y presentes (👥)</strong>, <strong>acciones temáticas</strong> (combate, magia, fe, descanso, idiomas, intriga), <strong>archivos fijados (📌)</strong> o una mención directa como <code className="px-1 py-0.5 rounded bg-[var(--glass)] text-[var(--text-primary)]">@luskan</code> o <code className="px-1 py-0.5 rounded bg-[var(--glass)] text-[var(--text-primary)]">[consulta: magia]</code>.
+        </p>
+
+        {archivosBuscables.length > 0 && (
+          <>
+            <input
+              value={pruebaBusqueda}
+              onChange={e => setPruebaBusqueda(e.target.value)}
+              placeholder="Prueba un turno o disparador: «lanzo forma salvaje», «@luskan», «me congelo en el muelle»"
+              className="w-full bg-[var(--bg-color)] border border-[var(--user-border)] rounded-lg px-3 py-2 text-sm font-lora outline-none focus:border-[var(--accent)]"
+            />
+            {disparadoresPrueba && (disparadoresPrueba.explicitos.length > 0 || disparadoresPrueba.categorias.length > 0) && (
+              <div className="text-[11px] text-[var(--text-secondary)] flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="font-cinzel font-bold text-[var(--accent)]">Disparadores detectados:</span>
+                {disparadoresPrueba.explicitos.map(e => (
+                  <span key={e} className="font-mono text-[var(--text-primary)]">@{e}</span>
+                ))}
+                {disparadoresPrueba.categorias.map(c => (
+                  <span key={c}>· {c}</span>
+                ))}
+              </div>
+            )}
+            {pruebaBusqueda.trim().length >= 2 && (
+              <div className="space-y-1.5 pt-1">
+                {resultadosPrueba.length === 0 && (
+                  <p className="text-[11px] text-[var(--text-secondary)] italic m-0">
+                    Sin coincidencias. Usa un nombre propio del documento, sus etiquetas o cítalo con <code className="font-mono">@archivo</code>.
+                  </p>
+                )}
+                {resultadosPrueba.map((r, i) => (
+                  <div key={i} className="rounded-lg border border-[var(--glass-border)] bg-[var(--bg-color)] p-2.5">
+                    <div className="text-[11px] font-cinzel font-bold text-[var(--accent)] flex items-center justify-between gap-2">
+                      <span className="truncate">
+                        {r.fragmento.fileName}
+                        {r.fragmento.titulo ? ` › ${r.fragmento.titulo}` : ''}
+                      </span>
+                      {files.find(f => f.name === r.fragmento.fileName)?.pinnedToScene && (
+                        <span className="shrink-0 text-[10px] text-amber-800 dark:text-amber-300 font-cinzel font-bold">
+                          📍 Escenario activo
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[var(--text-secondary)] m-0 mt-0.5 line-clamp-3">
+                      {r.fragmento.texto.slice(0, 260)}…
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
 
       {/* Category Tabs & Search Bar */}
       <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 mb-6 pb-4 border-b border-[var(--glass-border)]">
-        {/* Category pills */}
+        {/* Category filters: show Todos + active + categories with files to avoid empty-button clutter */}
         <div className="flex flex-wrap gap-1.5 sm:gap-2">
-          {categoryLabels.map(cat => {
+          {categoryLabels
+            .filter(cat => cat.key === 'all' || activeCategory === cat.key || (categoryCounts[cat.key] || 0) > 0)
+            .map(cat => {
             const count = categoryCounts[cat.key] || 0;
             const isActive = activeCategory === cat.key;
             const CatIcon = cat.icon;
@@ -493,17 +533,17 @@ export const FilesView: React.FC<{
                 className={`px-3 py-1.5 rounded-md text-xs font-cinzel font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
                   isActive
                     ? 'bg-[var(--accent)] text-[var(--on-accent)] shadow-xs'
-                    : 'bg-[color-mix(in_srgb,var(--surface)_70%,transparent)] text-[var(--text-secondary)] hover:bg-amber-100/60 hover:text-[var(--accent)] border border-[var(--glass-border)]'
+                    : 'bg-[var(--surface-soft)] text-[var(--text-secondary)] hover:bg-[var(--glass)] hover:text-[var(--accent)] border border-[var(--glass-border)]'
                 }`}
                 title={cat.desc}
               >
                 <CatIcon className="w-3.5 h-3.5 shrink-0" />
                 <span>{cat.label}</span>
                 <span
-                  className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                  className={`text-[10px] tabular-nums font-semibold ${
                     isActive
-                      ? 'bg-[color-mix(in_srgb,var(--surface)_30%,transparent)] text-white'
-                      : 'bg-black/5 text-[var(--text-secondary)]'
+                      ? 'text-[var(--on-accent)] opacity-85'
+                      : 'text-[var(--text-secondary)] opacity-75'
                   }`}
                 >
                   {count}
@@ -538,7 +578,7 @@ export const FilesView: React.FC<{
             <button
               onClick={onAutoClassifyAll}
               disabled={isGenerating || isRelacionando}
-              className="px-2.5 sm:px-3 py-1.5 bg-amber-100 text-amber-900 border border-amber-300 rounded-md font-cinzel text-xs font-bold hover:bg-amber-200 transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1 shrink-0 shadow-2xs"
+              className="px-2.5 sm:px-3 py-1.5 bg-amber-100/80 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700/60 rounded-md font-cinzel text-xs font-bold hover:bg-amber-200/80 dark:hover:bg-amber-900/50 transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1 shrink-0 shadow-2xs"
               title="Re-analizar y clasificar automáticamente todos los archivos por tipo y vincularlos con la memoria"
               aria-label="Auto-Clasificar"
             >
@@ -548,13 +588,13 @@ export const FilesView: React.FC<{
 
           {onToggleAllOnDemand && (
             <button
-              onClick={() => onToggleAllOnDemand(false)}
+              onClick={() => onToggleAllOnDemand(true)}
               disabled={isGenerating || isRelacionando}
-              className="px-2.5 sm:px-3 py-1.5 bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-md font-cinzel text-xs font-bold hover:bg-emerald-200 transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1.5 shrink-0 shadow-2xs"
-              title="Cargar y enviar todos los documentos de texto enteros en cada turno (máxima inmersión, lore e idiomas)"
-              aria-label="Enviar Todo Siempre"
+              className="px-2.5 sm:px-3 py-1.5 bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--user-border)] rounded-md font-cinzel text-xs font-bold hover:border-[var(--accent)] hover:text-[var(--accent)] transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+              title="Pasar todos los documentos a «De consulta» para proteger los 15.000 TPM de Gemma 4"
+              aria-label="Todo a consulta"
             >
-              <Pin className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Enviar Todo Siempre</span>
+              <BookOpen className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Todo a consulta</span>
             </button>
           )}
 
@@ -729,8 +769,8 @@ export const FilesView: React.FC<{
                         <>
                           {' • '}
                           <strong
-                            className="text-emerald-800 not-italic"
-                            title="Su texto no se envía en cada turno; el Narrador solo sabe que existe"
+                            className="text-emerald-800 dark:text-emerald-300 not-italic"
+                            title="Su texto no se envía en cada turno; el Narrador solo recibe fragmentos cuando los disparadores lo activan"
                           >
                             de consulta
                           </strong>
@@ -739,7 +779,7 @@ export const FilesView: React.FC<{
                     </span>
                     <div className="flex gap-1 items-center flex-wrap">
                       {isProtagonistPortrait && (
-                        <span className="inline-flex items-center gap-1.5 text-[10px] bg-amber-100 text-amber-900 border border-amber-300 px-1.5 py-0.2 rounded font-cinzel font-bold">
+                        <span className="inline-flex items-center gap-1.5 text-[10px] bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 px-1.5 py-0.2 rounded font-cinzel font-bold">
                           <Star className="w-3.5 h-3.5" />
                           Protagonista
                         </span>

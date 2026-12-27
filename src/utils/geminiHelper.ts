@@ -94,14 +94,14 @@ import { coincidenNombresNpc, fusionarDosNpcs, deduplicarListaNpcs } from './npc
 import { logError, logWarn, logInfo } from './logger';
 import { abrirLlamada, cerrarLlamada, presionDelMinuto } from './callLog';
 import { sanitizePlayerCharacter } from './sanitizers';
-import { recuperar, consultaDelTurno, leerPuentes, leerPuentesDelMapa } from './localSearch';
 import {
-  esModeloLocal,
-  generateLocalGemma4,
-  leerModelosLocalesGuardados,
-  nombreModeloLocal,
-  streamLocalGemma4
-} from './localGemma';
+  recuperar,
+  consultaDelTurno,
+  detectarDisparadoresDeTurno,
+  normalizarTexto,
+  leerPuentes,
+  leerPuentesDelMapa
+} from './localSearch';
 
 // In-app API key & model management (stored locally in the user's browser)
 export interface AIModelOption {
@@ -127,17 +127,17 @@ export const AVAILABLE_MODELS: AIModelOption[] = [
 ];
 
 /*
- * Modelos abiertos (familia Gemma 4, tanto API como locales en PC):
+ * Modelos abiertos (familia Gemma 4 por API de Google AI Studio):
  * Se omiten `safetySettings` (Google los rechaza en los endpoints de Gemma).
  */
 export function esModeloAbierto(modelId: string): boolean {
   const m = (modelId || '').trim();
-  return /^gemma/i.test(m) || esModeloLocal(m);
+  return /^gemma/i.test(m);
 }
 
 export function esGemma4(modelId: string): boolean {
   const m = (modelId || '').trim();
-  return /^gemma-4/i.test(m) || esModeloLocal(m);
+  return /^gemma-4/i.test(m);
 }
 
 export function esGemini4(modelId: string): boolean {
@@ -154,7 +154,6 @@ export function supportsSamplingParams(modelId: string): boolean {
 export function isModelDeprecated(modelId: string): boolean {
   if (!modelId) return true;
   const m = modelId.toLowerCase().trim();
-  if (esModeloLocal(m)) return false;
   return !/^gemma-4/i.test(m);
 }
 
@@ -189,9 +188,6 @@ export function sanitizeModelId(modelId: string, fallback: string = DEFAULT_MODE
     return fallback;
   }
   const trimmed = modelId.trim();
-  if (esModeloLocal(trimmed)) {
-    return trimmed;
-  }
   if (isModelDeprecated(trimmed)) {
     return fallback;
   }
@@ -401,16 +397,11 @@ export interface LimitesDeCuota {
  * para avisar a tiempo, no como una verdad inmutable.
  */
 const LIMITES_CAPA_GRATUITA: { patron: RegExp; limites: LimitesDeCuota }[] = [
-  // Modelos abiertos: muchas peticiones, pero muy poco tokens por minuto.
-  { patron: /^gemma/i, limites: { rpm: 30, tpm: 16000, rpd: 14400 } },
-  // Flash Lite (Gemini 3.1 Flash Lite): el caballo de batalla para volumen (500 RPD).
-  { patron: /flash-lite/i, limites: { rpm: 15, tpm: 250000, rpd: 500 } },
-  // Gemini 4 (Hydrogen, Neon, Carbon, Argon) y Gemini 3: modelos de narración principal.
-  { patron: /gemini-4/i, limites: { rpm: 5, tpm: 250000, rpd: 20 } },
-  { patron: /gemini-3/i, limites: { rpm: 5, tpm: 250000, rpd: 20 } }
+  // Gemma 4 en la capa gratuita de Google AI Studio: 14.400 RPD pero solo 15.000 TPM.
+  { patron: /^gemma/i, limites: { rpm: 30, tpm: 15000, rpd: 14400 } }
 ];
 
-const LIMITES_POR_DEFECTO: LimitesDeCuota = { rpm: 5, tpm: 250000, rpd: 20 };
+const LIMITES_POR_DEFECTO: LimitesDeCuota = { rpm: 30, tpm: 15000, rpd: 14400 };
 
 export function limitesGratuitos(modelId: string): LimitesDeCuota {
   const id = (modelId || '').trim();
@@ -418,13 +409,12 @@ export function limitesGratuitos(modelId: string): LimitesDeCuota {
 }
 
 /**
- * El tope de tokens por minuto del modelo por defecto. Se conserva para los
- * avisos genéricos; para un modelo concreto hay que usar `limitesGratuitos`.
+ * El tope de tokens por minuto de Gemma 4 en la API gratuita (15.000 TPM).
  */
-export const TOPE_TOKENS_POR_MINUTO = 250000;
+export const TOPE_TOKENS_POR_MINUTO = 15000;
 
-/** A partir de aquí conviene avisar antes de que Google conteste con un 429. */
-export const AVISO_TOKENS_POR_MINUTO = 180000;
+/** A partir de aquí conviene avisar antes de que Google conteste con un 429 de TPM. */
+export const AVISO_TOKENS_POR_MINUTO = 12000;
 
 /**
  * Cuántos tokens admite de entrada un modelo, según Google.
@@ -609,28 +599,25 @@ export function setStoredAutoBackgroundTasks(enabled: boolean): void {
  * la capa gratuita: cuántas peticiones al día da cada uno. Los de narrar van
  * racionados a veinte, y gastarlos preguntando dudas es quedarse sin jugar.
  */
-export function modelosParaElDirector(): { id: string; nombre: string; rpd: number; abierto: boolean; local?: boolean }[] {
+export function modelosParaElDirector(): { id: string; nombre: string; rpd: number; abierto: boolean }[] {
   const vistos = new Set<string>();
-  const salida: { id: string; nombre: string; rpd: number; abierto: boolean; local?: boolean }[] = [];
+  const salida: { id: string; nombre: string; rpd: number; abierto: boolean }[] = [];
 
-  const anadir = (id: string, nombre: string, local = false) => {
+  const anadir = (id: string, nombre: string) => {
     const limpio = (id || '').trim();
     if (!limpio || vistos.has(limpio)) return;
-    if (!local && !esGemma4(limpio)) return;
+    if (!esGemma4(limpio)) return;
     vistos.add(limpio);
     salida.push({
       id: limpio,
       nombre: nombre || limpio,
-      rpd: local ? 999999 : limitesGratuitos(limpio).rpd,
-      abierto: true,
-      local
+      rpd: limitesGratuitos(limpio).rpd,
+      abierto: true
     });
   };
 
-  // Primero modelos locales Gemma 4 detectados en el PC (sin cuota ni API key)
-  leerModelosLocalesGuardados().forEach(m => anadir(m.id, m.name, true));
-  AUXILIARY_BACKGROUND_MODELS.forEach(m => anadir(m.id, m.name, false));
-  AVAILABLE_MODELS.forEach(m => anadir(m.id, m.name, false));
+  AUXILIARY_BACKGROUND_MODELS.forEach(m => anadir(m.id, m.name));
+  AVAILABLE_MODELS.forEach(m => anadir(m.id, m.name));
 
   return salida;
 }
@@ -642,10 +629,6 @@ export function esModeloDePagoPro(modelId: string): boolean {
 export function cadenaSinGastarCuotaDeJuego(initialModel: string): string[] {
   const base = sanitizeModelId(initialModel, DEFAULT_BACKGROUND_MODEL_ID);
   if (!getStoredAutoFailover()) return [base];
-  if (esModeloLocal(base)) {
-    const { keys } = getRotatedApiKeys();
-    return keys.length > 0 ? [base, BACKUP_MODEL_ID] : [base];
-  }
   const chain: string[] = [base];
   for (const m of [BACKUP_MODEL_ID, DEFAULT_MODEL_ID]) {
     if (!chain.includes(m)) chain.push(m);
@@ -657,10 +640,6 @@ export function getModelFailoverChain(initialModel: string): string[] {
   const safeInitial = sanitizeModelId(initialModel, DEFAULT_MODEL_ID);
   if (!getStoredAutoFailover()) {
     return [safeInitial];
-  }
-  if (esModeloLocal(safeInitial)) {
-    const { keys } = getRotatedApiKeys();
-    return keys.length > 0 ? [safeInitial, BACKUP_MODEL_ID] : [safeInitial];
   }
   const chain: string[] = [safeInitial];
   for (const m of [BACKUP_MODEL_ID, DEFAULT_MODEL_ID]) {
@@ -809,7 +788,9 @@ export function getThinkingBudgetConfig(
  * «6 mil». O sea que la barra de gasto se quedaba corta y el rótulo mentía. Un
  * número, un sitio.
  */
-export const PRESUPUESTO_FRAGMENTOS_CONSULTA = 8000;
+export const PRESUPUESTO_FRAGMENTOS_CONSULTA = 4500;
+export const MAX_CARACTERES_SIEMPRE_PRESENTES_GEMMA = 10000;
+export const PREVIO_CAPITULOS_MAX = 2400;
 
 export function getStoredBusquedaLocal(): boolean {
   return localStorage.getItem('gmstudio_busqueda_local') !== 'off';
@@ -819,19 +800,19 @@ export function setStoredBusquedaLocal(activa: boolean): void {
   localStorage.setItem('gmstudio_busqueda_local', activa ? 'on' : 'off');
 }
 
-export type HistoryWindowSetting = 'all' | '10' | '15' | '20' | '30';
+export type HistoryWindowSetting = 'all' | '6' | '8' | '10' | '15' | '20' | '30';
 
 /**
- * Límite de turnos de historial que se envían a Gemini en el capítulo activo.
- * 'all': envía todos los mensajes del capítulo.
- * '20': envía los últimos 20 mensajes (ideal para no saturar los 250k tokens/min de la capa gratuita).
+ * Límite de turnos de historial que se envían en el capítulo activo.
+ * Por defecto '8': optimizado para los 15.000 TPM de Gemma 4 en la capa gratuita
+ * manteniendo ancla de escena y continuidad viva sin disparar errores 429.
  */
 export function getStoredHistoryWindow(): HistoryWindowSetting {
   const local = localStorage.getItem('gemini_history_window');
-  if (local && ['all', '10', '15', '20', '30'].includes(local)) {
+  if (local && ['all', '6', '8', '10', '15', '20', '30'].includes(local)) {
     return local as HistoryWindowSetting;
   }
-  return '20'; // Por defecto: 20 turnos con anclaje de punto de partida para no saturar los 250k TPM
+  return '8';
 }
 
 export function setStoredHistoryWindow(val: HistoryWindowSetting): void {
@@ -1744,7 +1725,10 @@ export function estimarCargaDelTurno({
     (Boolean(f.onDemand) || (f.onDemand !== false && vaDeConsultaPorDefecto(f))) &&
     !viajaSiemprePorCategoria(f.category);
   const viajaEntero = (f: ProjectFile) => esTexto(f) && !vaDeConsulta(f);
-  const archivos = files.reduce((acc, f) => acc + (viajaEntero(f) ? f.length || 0 : 0), 0);
+  const archivos = Math.min(
+    MAX_CARACTERES_SIEMPRE_PRESENTES_GEMMA,
+    files.reduce((acc, f) => acc + (viajaEntero(f) ? f.length || 0 : 0), 0)
+  );
 
   const deConsulta = files.filter(vaDeConsulta);
   const archivosDeConsulta = deConsulta.reduce((acc, f) => acc + (f.length || 0), 0);
@@ -1762,8 +1746,8 @@ export function estimarCargaDelTurno({
       : mensajesDelCapitulo.slice(-(parseInt(ventanaHistorial, 10) || mensajesDelCapitulo.length));
   const capituloActual = viajan.reduce((acc, m) => acc + (m.content?.length || 0), 0);
 
-  // De los capítulos anteriores solo va una cola, con el mismo tope que el envío.
-  const PREVIO_MAX = 8000;
+  // De los capítulos anteriores solo va una cola compacta para los 15k TPM de Gemma 4.
+  const PREVIO_MAX = PREVIO_CAPITULOS_MAX;
   const capitulosPrevios = Math.min(
     PREVIO_MAX,
     chats
@@ -2437,7 +2421,7 @@ export function buildTurnPayload({
   // sustancial de las sesiones previas para mantener la coherencia narrativa global.
   // Cola de sesiones anteriores. Se incluye un resumen compacto de apoyo.
   // La memoria general del proyecto (Project Memory) sintetiza el grueso del lore y estado.
-  const PREVIO_MAX = 8000;
+  const PREVIO_MAX = PREVIO_CAPITULOS_MAX;
   const sortedChats = ordenarChatsCronologicamente(chats);
   const indiceActual = sortedChats.findIndex(c => c.id === currentChatId);
   const anteriores = sortedChats.slice(0, indiceActual < 0 ? sortedChats.length : indiceActual);
@@ -3394,9 +3378,9 @@ ${allPreviousHistory}`
     f => esTexto(f) && !deConsultaIds.has(f.id) && !pjSheetIds.has(f.id) && !companionIds.has(f.id)
   );
 
-  // Safeguard: Presupuesto máximo razonable para documentos siempre presentes
-  // para evitar agotar cuota TPM (tokens por minuto) si se marcan compendios masivos
-  const MAX_CARACTERES_SIEMPRE_PRESENTES = 80000;
+  // Safeguard compacto para Gemma 4 (15k TPM): evita que archivos marcados "Siempre presentes"
+  // consuman por sí solos toda la cuota por minuto.
+  const MAX_CARACTERES_SIEMPRE_PRESENTES = MAX_CARACTERES_SIEMPRE_PRESENTES_GEMMA;
   let gastoSiemprePresentes = 0;
   const textosSiemprePresentes: string[] = [];
 
@@ -3549,7 +3533,22 @@ ${
         climaActual: climaHudActual
       });
 
-      const archivosFijados = files.filter(f => f.pinnedToScene).map(f => f.id);
+      const disparadores = detectarDisparadoresDeTurno(userText, ultimoMensajeNarrador);
+      const archivosPorMencionExplicita = disparadores.explicitos.length
+        ? deConsulta
+            .filter(f => {
+              const nombreNorm = normalizarTexto(f.name);
+              const tagsNorm = normalizarTexto(f.etiquetasBusqueda || '');
+              return disparadores.explicitos.some(exp => {
+                const needle = normalizarTexto(exp);
+                return needle.length >= 2 && (nombreNorm.includes(needle) || tagsNorm.includes(needle));
+              });
+            })
+            .map(f => f.id)
+        : [];
+      const archivosFijados = Array.from(
+        new Set([...files.filter(f => f.pinnedToScene).map(f => f.id), ...archivosPorMencionExplicita])
+      );
       const rescatados = recuperar(deConsulta, consulta, PRESUPUESTO_FRAGMENTOS_CONSULTA, puentesVivos, {
         lugarActual: lugarHudActual,
         archivosFijados
@@ -4375,14 +4374,14 @@ export async function generateStoryTurnStream({
 
   const baseModel = getStoredModel();
   const { keys: rotadas, totalKeys } = getRotatedApiKeys();
-  if (rotadas.length === 0 && !esModeloLocal(baseModel)) {
+  if (rotadas.length === 0) {
     throw new Error(
-      'La clave de API de Google AI Studio no está configurada.\n\nPulsa el botón del modelo en la barra superior para introducir tu clave API o elegir un Gemma 4 instalado en tu PC.'
+      'La clave de API de Google AI Studio no está configurada.\n\nPulsa el botón del modelo en la barra superior para introducir tu clave API gratuita.'
     );
   }
 
   const cadenaCruda = getModelFailoverChain(baseModel);
-  const enFrioAhora = cadenaCruda.filter(m => !esModeloLocal(m) && modeloEnEnfriamiento(m));
+  const enFrioAhora = cadenaCruda.filter(m => modeloEnEnfriamiento(m));
   const failoverChain =
     enFrioAhora.length && enFrioAhora.length < cadenaCruda.length
       ? [...cadenaCruda.filter(m => !modeloEnEnfriamiento(m)), ...enFrioAhora]
@@ -4410,75 +4409,6 @@ export async function generateStoryTurnStream({
     const currentModel = failoverChain[modelIndex];
     if (modelosAusentes.has(currentModel)) continue;
     if (signal?.aborted) return;
-
-    // Ejecución directa contra Gemma 4 local instalado en el PC (Ollama / LM Studio) — sin API key
-    if (esModeloLocal(currentModel)) {
-      const localDisplayName = nombreModeloLocal(currentModel);
-      let fullText = initialPrefix || '';
-      let lastSaveTime = Date.now();
-      let idLlamadaLocal = '';
-      try {
-        setLoadingText(`Narrando en local con ${localDisplayName}...`);
-        const { sys, contents, documentos: documentosDelEnvio } = buildTurnPayload({
-          project,
-          currentChatId,
-          chats,
-          files,
-          userText,
-          dicePool: rollDicePool()
-        });
-        idLlamadaLocal = abrirLlamada({
-          proposito: initialPrefix ? 'Turno narrado (local · continuar)' : 'Turno narrado (local)',
-          modelo: currentModel,
-          intento: 0,
-          esRespaldo: modelIndex > 0,
-          caracteresEnviados: (sys?.length || 0) + JSON.stringify(contents || '').length,
-          documentos: documentosDelEnvio,
-          proyecto: project.name,
-          capitulo: currentChat.name
-        });
-        const localStream = streamLocalGemma4({
-          modelId: currentModel,
-          contents,
-          systemInstruction: sys,
-          temperature: getStoredTemperature(),
-          topP: getStoredTopP(),
-          signal
-        });
-        for await (const chunk of localStream) {
-          if (signal?.aborted) break;
-          if (chunk.text) {
-            fullText += chunk.text;
-            onChunk(fullText);
-          }
-          const now = Date.now();
-          if (now - lastSaveTime > 1500 && fullText.length > 0) {
-            lastSaveTime = now;
-            await persistir(fullText, false);
-          }
-        }
-        if (signal?.aborted) {
-          if (fullText.trim().length > 0) await persistir(fullText.trim(), true);
-          return;
-        }
-        if (fullText.trim().length === 0) {
-          throw new Error(`${localDisplayName} devolvió una respuesta vacía.`);
-        }
-        await persistir(fullText, true);
-        cerrarLlamada(idLlamadaLocal, { estado: 'ok', motivoDeCierre: 'STOP' });
-        return;
-      } catch (localErr: any) {
-        if (idLlamadaLocal) {
-          cerrarLlamada(idLlamadaLocal, {
-            estado: signal?.aborted ? 'cortada' : 'fallo',
-            detalle: String(localErr?.message || localErr).slice(0, 300)
-          });
-        }
-        if (signal?.aborted) return;
-        lastError = localErr;
-        continue;
-      }
-    }
 
     const disponibles = clavesDisponibles(rotadas, clavesMuertas);
     if (disponibles.length === 0) break;
@@ -5403,45 +5333,6 @@ export async function generateContentWithFailover({
     if (modelosAusentes.has(model)) continue;
     if (signal?.aborted) throw new Error('Tarea cancelada.');
     if (sinTiempo()) break;
-
-    // Ejecución directa contra Gemma 4 local en PC (Ollama / LM Studio) — sin API key
-    if (esModeloLocal(model)) {
-      const relojLocal = new AbortController();
-      const abortarLocal = setTimeout(() => relojLocal.abort(), plazo);
-      const cancelarLocal = () => relojLocal.abort();
-      signal?.addEventListener('abort', cancelarLocal, { once: true });
-      const idLocal = abrirLlamada({
-        proposito,
-        modelo: model,
-        intento: 0,
-        esRespaldo: i > 0
-      });
-      try {
-        const res = await generateLocalGemma4({
-          modelId: model,
-          contents,
-          systemInstruction: typeof config?.systemInstruction === 'string' ? config.systemInstruction : undefined,
-          temperature: typeof config?.temperature === 'number' ? config.temperature : undefined,
-          topP: typeof config?.topP === 'number' ? config.topP : undefined,
-          responseMimeType: config?.responseMimeType,
-          maxOutputTokens: config?.maxOutputTokens,
-          signal: relojLocal.signal
-        });
-        cerrarLlamada(idLocal, { estado: 'ok', motivoDeCierre: 'STOP' });
-        return res;
-      } catch (localErr: any) {
-        cerrarLlamada(idLocal, {
-          estado: signal?.aborted ? 'cortada' : 'fallo',
-          detalle: String(localErr?.message || localErr).slice(0, 300)
-        });
-        if (signal?.aborted) throw new Error('Tarea cancelada.');
-        lastError = localErr;
-        continue;
-      } finally {
-        clearTimeout(abortarLocal);
-        signal?.removeEventListener('abort', cancelarLocal);
-      }
-    }
 
     const disponibles = clavesDisponibles(todasLasClaves, clavesMuertas);
     if (disponibles.length === 0) break;

@@ -1369,28 +1369,28 @@ export const viajaSiemprePorCategoria = (categoria?: string): boolean =>
  * escena a quien no estaba). De consulta, la misma escena bajó a 115.000 y
  * salió limpia. Lo corto sigue viajando entero: ahí buscar no ahorra nada.
  */
-export const CATEGORIAS_DE_CONSULTA_POR_DEFECTO = ['compendio', 'cantera', 'lore', 'document', 'mecanica', 'other'] as const;
-export const UMBRAL_DE_CONSULTA_POR_DEFECTO = 15000;
+export const CATEGORIAS_DE_CONSULTA_POR_DEFECTO = ['compendio', 'cantera', 'lore', 'document', 'mecanica', 'other', 'sheet_npc', 'sheet_pj', 'sheet_companion'] as const;
+export const UMBRAL_DE_CONSULTA_POR_DEFECTO = 2500;
 
-/** ¿Este archivo debería ir de consulta si nadie ha dicho otra cosa? */
+/**
+ * ¿Este archivo debería ir de consulta si nadie ha dicho otra cosa?
+ * Optimizado para los 15.000 TPM de Gemma 4 en la API gratuita:
+ * cualquier documento de texto largo (>2.500 caracteres) va «De consulta» por
+ * defecto para rescatarse por disparadores en cada turno sin saturar la cuota.
+ */
 export const vaDeConsultaPorDefecto = (f: { isImage?: boolean; isAudio?: boolean; category?: string; content?: string; length?: number; name?: string }): boolean => {
   if (f.isImage || f.isAudio) return false;
   if (viajaSiemprePorCategoria(f.category)) return false;
-  // Fichas y retratos del protagonista y acompañantes viajan en sus bloques dedicados
-  if (f.category === 'sheet_pj' || f.category === 'sheet_companion' || f.category === 'portrait_pj' || f.category === 'portrait_companion') {
+  if (f.category === 'portrait_pj' || f.category === 'portrait_companion' || f.category === 'style_sample') {
     return false;
   }
-  // Documentos de arranque, prólogo o premisa de campaña viajan siempre presentes si son compactos (<= 30k chars)
-  const nombre = (f.name || '').toLowerCase();
-  if (/arranque|prologo|prólogo|premisa|inicio_campa/i.test(nombre)) {
-    const l = f.content?.length ?? f.length ?? 0;
-    if (l <= 30000) return false;
-  }
   const len = f.content?.length ?? f.length ?? 0;
-  // Cualquier texto que supere el umbral (15k caracteres) debe ir de consulta para proteger la cuota TPM
-  if (len > UMBRAL_DE_CONSULTA_POR_DEFECTO) return true;
-  // Categorías de lore o compendios van de consulta si superan 6k caracteres
-  return (CATEGORIAS_DE_CONSULTA_POR_DEFECTO as readonly string[]).includes(f.category || '') && len > 6000;
+  // Fichas muy cortas (<= 3.500 caracteres) pueden viajar enteras; las largas pasan a consulta por disparadores
+  if (f.category === 'sheet_pj' || f.category === 'sheet_companion') {
+    return len > 3500;
+  }
+  // Cualquier documento que supere 2.500 caracteres va de consulta para proteger los 15k TPM de Gemma 4
+  return len > UMBRAL_DE_CONSULTA_POR_DEFECTO;
 };
 
 

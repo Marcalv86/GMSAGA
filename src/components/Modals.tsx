@@ -42,14 +42,6 @@ import {
   esGemini4,
   supportsSamplingParams
 } from '../utils/geminiHelper';
-import {
-  detectarGemma4Local,
-  esModeloLocal,
-  getLocalGemmaCustomUrl,
-  leerModelosLocalesGuardados,
-  LocalGemmaModel,
-  setLocalGemmaCustomUrl
-} from '../utils/localGemma';
 import { ResumenUso, borrarUso, resumirUso } from '../utils/usageStats';
 
 import {
@@ -61,8 +53,6 @@ import {
   Loader,
   KeyRound,
   Lightbulb,
-  Monitor,
-  RefreshCw,
   Settings,
   Shield,
   ShieldAlert,
@@ -173,30 +163,9 @@ export const ApiKeyModal: React.FC<{
   const [isTestingKeys, setIsTestingKeys] = useState(false);
   const [testingSingleKey, setTestingSingleKey] = useState<string | null>(null);
   const [savedSuccess, setSavedSuccess] = useState(false);
-  const [localModels, setLocalModels] = useState<LocalGemmaModel[]>(() => leerModelosLocalesGuardados());
-  const [localServers, setLocalServers] = useState<string[]>([]);
-  const [isScanningLocal, setIsScanningLocal] = useState(false);
-  const [hasScannedLocal, setHasScannedLocal] = useState(false);
-  const [localUrlInput, setLocalUrlInput] = useState<string>(() => getLocalGemmaCustomUrl());
-  const [showLocalUrlConfig, setShowLocalUrlConfig] = useState(false);
   const [activeSettingsTab, setActiveSettingsTab] = useState<'model' | 'sync' | 'safety' | 'thinking' | 'key'>(
     'model'
   );
-
-  const handleScanLocalGemma = async (customUrl?: string) => {
-    setIsScanningLocal(true);
-    try {
-      if (customUrl !== undefined) {
-        setLocalGemmaCustomUrl(customUrl);
-      }
-      const res = await detectarGemma4Local(customUrl !== undefined ? customUrl : localUrlInput);
-      setLocalModels(res.modelos);
-      setLocalServers(res.servidoresActivos);
-      setHasScannedLocal(true);
-    } finally {
-      setIsScanningLocal(false);
-    }
-  };
 
   const parseKeysFromRawText = (rawText: string): string[] => {
     if (!rawText) return [];
@@ -400,8 +369,6 @@ export const ApiKeyModal: React.FC<{
       setAutoBackgroundTasks(getStoredAutoBackgroundTasks());
       setHistoryWindow(getStoredHistoryWindow());
       setUso(resumirUso());
-      setLocalUrlInput(getLocalGemmaCustomUrl());
-      void handleScanLocalGemma();
     }
   }, [isOpen, currentKey, currentModel]);
 
@@ -521,7 +488,7 @@ export const ApiKeyModal: React.FC<{
               <div className="bg-emerald-50/90 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-700 p-2.5 rounded-lg flex items-center gap-2 text-emerald-950 dark:text-emerald-200">
                 <Shield className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <span>
-                  <strong>Motor exclusivo Gemma 4:</strong> Usa Gemma 4 por API de Google AI Studio o directamente en tu PC si tienes <strong>Gemma 4</strong> (como <code>gemma4:12b</code>) instalado en Ollama o LM Studio.
+                  <strong>Motor exclusivo Gemma 4 (API):</strong> Optimizado para tu clave gratuita de Google AI Studio (<strong>14.400 peticiones/día</strong> · tope de <strong>15.000 tokens/min</strong> gestionado automáticamente con archivos por consulta y disparadores).
                 </span>
               </div>
 
@@ -530,17 +497,8 @@ export const ApiKeyModal: React.FC<{
               </label>
 
               <div className="flex flex-col gap-2 max-h-84 md:max-h-96 overflow-y-auto pr-1">
-                {[
-                  ...AVAILABLE_MODELS,
-                  ...localModels.map(lm => ({
-                    id: lm.id,
-                    name: lm.name,
-                    badge: `Local · ${lm.sizeLabel || (lm.backend === 'ollama' ? 'Ollama' : 'PC')}`,
-                    desc: `Detectado en tu PC (${lm.rawName} en ${lm.endpoint}). Funciona en local sin clave API ni límites de cuota.`
-                  }))
-                ].map(m => {
+                {AVAILABLE_MODELS.map(m => {
                   const isSelected = selectedModel === m.id;
-                  const isLocal = esModeloLocal(m.id);
                   return (
                     <div
                       key={m.id}
@@ -560,27 +518,20 @@ export const ApiKeyModal: React.FC<{
                             onChange={() => setSelectedModel(m.id)}
                             className="accent-[var(--accent)]"
                           />
-                          {isLocal && <Monitor className="w-3.5 h-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />}
                           {m.name}
                         </span>
-                        <span
-                          className={`text-[10px] font-cinzel font-semibold px-2 py-0.5 rounded-full shrink-0 ${
-                            isLocal
-                              ? 'bg-emerald-700 text-white dark:bg-emerald-600'
-                              : 'bg-[var(--accent)] text-[var(--on-accent)]'
-                          }`}
-                        >
+                        <span className="text-[11px] font-cinzel font-semibold text-[var(--text-secondary)] shrink-0">
                           {m.badge}
                         </span>
                       </div>
                       <p className="text-xs text-[var(--text-secondary)] pl-5 m-0 leading-relaxed">
                         {m.desc}
                       </p>
-                      {!isLocal && (() => {
+                      {(() => {
                         const u = usoDe(m.id);
                         if (!u) return null;
                         return (
-                          <p className="text-[11px] pl-5 m-0 mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[var(--accent)] font-cinzel">
+                          <p className="text-[11px] pl-5 m-0 mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[var(--accent)] font-cinzel tabular-nums">
                             <span className="flex items-center gap-1">
                               <Gauge className="w-3 h-3" />
                               {u.mediaTotal.toLocaleString('es-ES')} tokens por turno
@@ -603,67 +554,6 @@ export const ApiKeyModal: React.FC<{
                     </div>
                   );
                 })}
-              </div>
-
-              {/* Detector de Gemma 4 instalado en el PC (Ollama / LM Studio) */}
-              <div className="p-3 rounded-lg border border-[var(--glass-border)] bg-[var(--glass)] space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 font-cinzel font-bold text-xs text-[var(--text-primary)]">
-                    <Monitor className="w-3.5 h-3.5 text-[var(--accent)]" />
-                    <span>Gemma 4 en este PC (Local · incluye 12B)</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setShowLocalUrlConfig(v => !v)}
-                      className="text-[10px] font-cinzel text-[var(--text-secondary)] hover:text-[var(--accent)] underline cursor-pointer"
-                    >
-                      {showLocalUrlConfig ? 'Ocultar URL' : 'URL personalizada'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isScanningLocal}
-                      onClick={() => handleScanLocalGemma(localUrlInput)}
-                      className="px-2.5 py-1 rounded-md border border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--on-accent)] font-cinzel font-bold text-[10px] flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
-                    >
-                      <RefreshCw className={`w-3 h-3 ${isScanningLocal ? 'animate-spin' : ''}`} />
-                      {isScanningLocal ? 'Buscando...' : 'Detectar en PC'}
-                    </button>
-                  </div>
-                </div>
-
-                {localModels.length > 0 ? (
-                  <p className="text-[11px] text-emerald-800 dark:text-emerald-300 m-0 leading-relaxed">
-                    ✓ Detectado{localModels.length > 1 ? 's' : ''}: <strong>{localModels.map(m => m.rawName).join(', ')}</strong>. Ya aparece{localModels.length > 1 ? 'n' : ''} arriba listo{localModels.length > 1 ? 's' : ''} para seleccionar sin API key.
-                  </p>
-                ) : (
-                  <p className="text-[11px] text-[var(--text-secondary)] m-0 leading-relaxed">
-                    {hasScannedLocal
-                      ? localServers.length > 0
-                        ? `Servidor local activo (${localServers.join(', ')}), pero sin ningún modelo Gemma 4 descargado (ej. ollama pull gemma4:12b).`
-                        : 'No se ha detectado ningún Gemma 4 local en localhost:11434 (Ollama) ni localhost:1234 (LM Studio). Si usas Ollama desde navegador, asegúrate de tener Ollama abierto con OLLAMA_ORIGINS=*.'
-                      : 'Escanea automáticamente Ollama (11434) y LM Studio (1234) para reconocer gemma4:12b u otras variantes locales.'}
-                  </p>
-                )}
-
-                {showLocalUrlConfig && (
-                  <div className="flex items-center gap-2 pt-1">
-                    <input
-                      type="text"
-                      value={localUrlInput}
-                      onChange={e => setLocalUrlInput(e.target.value)}
-                      placeholder="http://localhost:11434 (o http://127.0.0.1:1234)"
-                      className="flex-1 px-2.5 py-1.5 rounded border border-[var(--glass-border)] bg-[var(--bg-color)] text-[var(--text-primary)] font-mono text-[11px] outline-none focus:border-[var(--accent)]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleScanLocalGemma(localUrlInput)}
-                      className="px-2.5 py-1.5 rounded bg-[var(--accent)] text-[var(--on-accent)] font-cinzel font-bold text-[10px] cursor-pointer"
-                    >
-                      Probar
-                    </button>
-                  </div>
-                )}
               </div>
 
               {uso.length > 0 && (
@@ -743,16 +633,8 @@ export const ApiKeyModal: React.FC<{
                   Usado para actualizar los 3 documentos de Memoria (Cuaderno del GM, Ficha viva y Bitácora) al cerrar capítulo, responder en «Habla con el GM» y servir de respaldo rápido.
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {[
-                    ...AUXILIARY_BACKGROUND_MODELS,
-                    ...localModels.map(lm => ({
-                      id: lm.id,
-                      name: lm.name,
-                      desc: `Gemma 4 local detectado en tu PC (${lm.rawName}). Sin gasto de cuota API.`
-                    }))
-                  ].map(bgm => {
+                  {AUXILIARY_BACKGROUND_MODELS.map(bgm => {
                     const isBgSelected = selectedBackgroundModel === bgm.id;
-                    const isLocal = esModeloLocal(bgm.id);
                     const cupo = limitesGratuitos(bgm.id);
                     return (
                       <div
@@ -773,8 +655,8 @@ export const ApiKeyModal: React.FC<{
                             className="accent-[var(--accent)]"
                           />
                           {bgm.name}
-                          <span className="ml-auto shrink-0 font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-900 dark:text-emerald-200 border border-emerald-700/40">
-                            {isLocal ? 'Local (PC)' : `${cupo.rpd.toLocaleString('es-ES')}/día`}
+                          <span className="ml-auto shrink-0 font-mono tabular-nums text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">
+                            {cupo.rpd.toLocaleString('es-ES')}/día
                           </span>
                         </div>
                         <p className="text-[10px] text-[var(--text-secondary)] pl-4 m-0 mt-0.5">
@@ -822,21 +704,21 @@ export const ApiKeyModal: React.FC<{
                   <div className="flex items-center justify-between gap-2">
                     <label className="font-cinzel font-bold text-xs text-[var(--text-primary)] flex items-center gap-1.5">
                       <Clock className="w-3.5 h-3.5 text-[var(--accent)]" />
-                      Ventana de Historial de Chat (Ahorro de Tokens)
+                      Ventana de Historial de Chat (Modo 15k TPM Gemma 4)
                     </label>
-                    <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                      Anti-429
+                    <span className="text-[11px] font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                      Tope 15k TPM
                     </span>
                   </div>
                   <p className="text-[11px] text-[var(--text-secondary)] m-0 leading-relaxed">
-                    Limita cuántos mensajes del chat activo se envían a la API en cada turno. Si juegas con la capa gratuita de Google (límite de 250.000 tokens/minuto) o tienes un capítulo muy largo, reduce drásticamente el consumo para evitar saturaciones.
+                    Limita cuántos mensajes del capítulo activo viajan en cada turno para respetar el límite de <strong>15.000 tokens/minuto</strong> de Gemma 4 en la capa gratuita sin perder el ancla de inicio de escena.
                   </p>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1">
                     {[
-                      { id: 'all', label: 'Todo el capítulo', desc: 'Sin recorte' },
-                      { id: '30', label: '30 turnos', desc: 'Capítulos largos' },
-                      { id: '20', label: '20 turnos (Óptimo)', desc: 'Anti-429 · Con ancla' },
-                      { id: '10', label: '10 turnos', desc: 'Máximo ahorro' }
+                      { id: '6', label: '6 turnos', desc: 'Ahorro extremo' },
+                      { id: '8', label: '8 turnos (Óptimo)', desc: 'Ideal 15k TPM · Ancla' },
+                      { id: '15', label: '15 turnos', desc: 'Escenas largas' },
+                      { id: 'all', label: 'Todo el capítulo', desc: 'Sin recorte' }
                     ].map(opt => (
                       <button
                         key={opt.id}
@@ -854,7 +736,7 @@ export const ApiKeyModal: React.FC<{
                     ))}
                   </div>
                   <p className="text-[10px] text-[var(--text-secondary)] italic m-0 pt-0.5">
-                    * La ficha del personaje, el lore, los oráculos y la memoria general de la campaña siempre se envían íntegros en cualquier modo.
+                    * Los documentos grandes van «De consulta» por disparadores (hasta 4,5k car. por turno) para que el envío no rebase los 15k TPM.
                   </p>
                 </div>
               </div>

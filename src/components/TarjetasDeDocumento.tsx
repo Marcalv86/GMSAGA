@@ -537,7 +537,7 @@ export const TarjetasDeDocumento: React.FC<{ texto: string; seccion?: number }> 
                   {sec.titulo}
                 </h4>
                 {sec.entradas > 0 && (
-                  <span className="text-[10px] font-cinzel font-bold px-1.5 py-0.5 rounded-full bg-[var(--accent)]/10 text-[var(--accent)]">
+                  <span className="text-[11px] font-cinzel font-semibold tabular-nums text-[var(--text-secondary)]">
                     {sec.entradas}
                   </span>
                 )}

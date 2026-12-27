@@ -332,8 +332,8 @@ export const ContextUsageWidget: React.FC<{
             </strong>{' '}
             — {peticionesHoy} de {cupoDiario} peticiones con {modeloDeNarracion}
             {numeroDeClaves > 1 ? ` (${cuota.rpd} × ${numeroDeClaves} claves)` : ''}. Si te da 429 no es
-            por el tamaño del envío: es que se acabaron los turnos de hoy con este modelo. Flash Lite
-            tiene un cupo mucho mayor.
+            por el tamaño del envío: es que se acabaron los turnos de hoy con este modelo. Puedes alternar a
+            Gemma 4 26B A4B o usar otra clave.
           </div>
         )}
 
@@ -349,13 +349,13 @@ export const ContextUsageWidget: React.FC<{
             {pasadaDeCuota ? (
               <>
                 <strong>Cada turno superará la cuota por minuto.</strong> Este tomo manda{' '}
-                {compact(tokensMostrados)} tokens y el límite es{' '}
-                {compact(topeMinutoReal)}. La capa gratuita corta en 250.000 por minuto.
+                {compact(tokensMostrados)} tokens y el límite gratuito de Gemma 4 es{' '}
+                {compact(topeMinutoReal)} por minuto.
               </>
             ) : (
               <>
                 <strong>Cerca de la cuota por minuto.</strong> Vas por {compact(tokensMostrados)} de
-                los {compact(topeMinutoReal)} tokens por minuto de la capa gratuita.
+                los {compact(topeMinutoReal)} tokens por minuto de Gemma 4.
               </>
             )}
           </div>
@@ -416,7 +416,7 @@ export const ContextUsageWidget: React.FC<{
                         </div>
                         <p className="text-[11px] text-[var(--text-secondary)] m-0">
                           {autoBg
-                            ? 'La IA ejecuta análisis de memoria y campaña en segundo plano con Flash Lite.'
+                            ? 'La IA ejecuta análisis de memoria y campaña en segundo plano con Gemma 4 26B A4B.'
                             : 'Tareas en segundo plano pausadas. Solo procesa cuando tú envías un mensaje.'}
                         </p>
                       </div>
@@ -471,8 +471,7 @@ export const ContextUsageWidget: React.FC<{
                       </>
                     ) : pasadaDeCuota ? (
                       <>
-                        Cada turno manda <strong>{compact(tokensMostrados)} fichas</strong> y el límite por minuto está en {compact(topeMinutoReal)}. Va a dar error:{' '}
-                        la capa gratuita de Google corta en 250.000 tokens por minuto.{' '}
+                        Cada turno manda <strong>{compact(tokensMostrados)} fichas</strong> y el límite por minuto de Gemma 4 está en {compact(topeMinutoReal)}. Va a dar error 429 si no aligeras el turno.{' '}
                         Lo que más ocupa de lo que puedes tocar es <strong>{loQueSePuedeTocar.nombre}</strong> ({compact(loQueSePuedeTocar.chars)}).{' '}
                         {loQueSePuedeTocar.donde}
                       </>

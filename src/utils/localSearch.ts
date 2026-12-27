@@ -706,13 +706,115 @@ export function recuperar(
   return elegidos.sort((a, b) => b.puntuacion - a.puntuacion);
 }
 
+export interface DisparadoresDeTurno {
+  /** Referencias explícitas escritas por la jugadora (@archivo o [consulta: tema]). */
+  explicitos: string[];
+  /** Categorías temáticas de rol detectadas en el turno (combate, magia, fe, descanso, etc.). */
+  categorias: string[];
+  /** Términos adicionales de expansión semántica (peso reducido para no pisar nombres propios). */
+  terminosExtra: string[];
+}
+
+export const DISPARADORES_TEMATICOS_ROL: {
+  id: string;
+  etiqueta: string;
+  patron: RegExp;
+  expansion: string[];
+}[] = [
+  {
+    id: 'combate',
+    etiqueta: 'Combate y equipo',
+    patron: /\b(atac\w*|golpe\w*|espada|daga|arco|flecha|armadura|escudo|iniciativa|esquiv\w*|herid\w*|sangr\w*|veneno|emboscad\w*|combate|pelea|arma|armas|desenfund\w*|dispar\w*)\b/i,
+    expansion: ['combate', 'ataque', 'arma', 'armadura', 'dano', 'herida', 'veneno', 'iniciativa', 'resistencia']
+  },
+  {
+    id: 'magia',
+    etiqueta: 'Magia y habilidades',
+    patron: /\b(conjur\w*|hechiz\w*|magi\w*|truco|ranura|ritual|concentraci[oó]n|forma\s+salvaje|transform\w*|dru[ií]d\w*|arcan\w*|invoc\w*|telepat[ií]a|psi[oó]nic\w*|detectar\s+magia|lanzar)\b/i,
+    expansion: ['magia', 'conjuro', 'hechizo', 'truco', 'ranura', 'ritual', 'transformacion', 'habilidad', 'rasgo']
+  },
+  {
+    id: 'fe',
+    etiqueta: 'Fe, dioses y espíritu',
+    patron: /\b(dios\w*|pante[oó]n|rez\w*|plegaria|templo|altar|ofrenda|esp[ií]ritu|gu[ií]a|eggun|maldici[oó]n|juramento|bendici[oó]n|sagrado|profano|culto)\b/i,
+    expansion: ['dios', 'fe', 'espiritu', 'guia', 'plegaria', 'ofrenda', 'maldicion', 'templo', 'culto']
+  },
+  {
+    id: 'descanso',
+    etiqueta: 'Descanso y supervivencia',
+    patron: /\b(descans\w*|dormir|duerm\w*|trance|acamp\w*|fr[ií]o|helad\w*|hipotermia|mojad\w*|hambre|sed|cansanci\w*|fatiga|agotamiento|curar\w*|vendas|posada)\b/i,
+    expansion: ['descanso', 'trance', 'cansancio', 'agotamiento', 'frio', 'hipotermia', 'curacion', 'supervivencia']
+  },
+  {
+    id: 'idiomas_objetos',
+    etiqueta: 'Idiomas, diario y objetos',
+    patron: /\b(idioma|lengua|se[nñ]as|acento|drow|com[uú]n|[eé]lfico|diario|carta|nota|mapa|mochila|zurr[oó]n|inventario|objeto|moneda|oro|plata|viol[ií]n|instrumento)\b/i,
+    expansion: ['idioma', 'lengua', 'acento', 'diario', 'inventario', 'equipo', 'objeto', 'pertenencias']
+  },
+  {
+    id: 'intriga',
+    etiqueta: 'Facciones, pistas e intriga',
+    patron: /\b(facci[oó]n|gremio|sindicato|casa\s+noble|rumor|pista|secreto|investig\w*|perspicacia|enga[nñ]o|persuasi[oó]n|sigilo|espiar|taberna|muelle|puerto|barco|capit[aá]n)\b/i,
+    expansion: ['faccion', 'secreto', 'pista', 'rumor', 'taberna', 'puerto', 'muelle', 'gremio', 'politica']
+  }
+];
+
+/**
+ * Motor determinista de disparadores de consulta (0 peticiones API).
+ *
+ * Como Gemma 4 no es un agente autónomo que llame a herramientas antes de
+ * responder, la aplicación detecta de forma automática qué disparadores se han
+ * activado en el turno:
+ * 1. Menciones explícitas (`@luskan`, `@ficha`, `[consulta: magia]`).
+ * 2. Disparadores temáticos de rol (combate, magia, fe, descanso, idiomas, intriga).
+ * 3. Continuidad de escena (si el jugador pulsa `.` o `>`, hereda el último latido y el HUD).
+ */
+export function detectarDisparadoresDeTurno(
+  textoJugadora: string,
+  ultimaNarracion?: string
+): DisparadoresDeTurno {
+  const texto = (textoJugadora || '').trim();
+  const esContinuar = /^(\.|>|continuar|sigue|adelante)$/i.test(texto);
+  const textoAnalisis = esContinuar
+    ? `${ultimaNarracion || ''}`
+    : `${texto}\n${(ultimaNarracion || '').slice(-400)}`;
+
+  const explicitos: string[] = [];
+  // @nombre o @"nombre con espacios"
+  for (const m of texto.matchAll(/@(?:"([^"]{2,50})"|([A-Za-zÁÉÍÓÚÑáéíóúñ0-9_-]{2,40}))/g)) {
+    const val = (m[1] || m[2] || '').trim();
+    if (val) explicitos.push(val);
+  }
+  // [consulta: ...] o consulta: ...
+  for (const m of texto.matchAll(/(?:\[\s*consulta\s*:\s*([^\]]+)\]|^consulta\s*:\s*(.+)$)/gim)) {
+    const val = (m[1] || m[2] || '').trim();
+    if (val) explicitos.push(val);
+  }
+
+  const categorias: string[] = [];
+  const terminosExtra: string[] = [];
+  for (const disp of DISPARADORES_TEMATICOS_ROL) {
+    if (disp.patron.test(textoAnalisis)) {
+      categorias.push(disp.etiqueta);
+      terminosExtra.push(...disp.expansion);
+    }
+  }
+
+  return {
+    explicitos: [...new Set(explicitos)],
+    categorias,
+    terminosExtra: [...new Set(terminosExtra)].slice(0, 14)
+  };
+}
+
 /**
  * La consulta con la que se busca cada turno.
  *
- * No basta con lo que acaba de escribir la jugadora: «abro la puerta» no tiene
- * ni un término buscable. Se mezcla con lo último que narró el Narrador, con la
- * ubicación exacta del HUD (el distrito, la taberna o la nave), quién está en
- * escena y con los nombres que están vivos en la memoria.
+ * No basta con lo que acaba de escribir la jugadora: «abro la puerta» o «.» no
+ * tiene términos buscables por sí solo. Se mezcla con los disparadores
+ * detectados (menciones `@archivo`, intención temática), lo último que narró
+ * el Narrador, la ubicación del HUD (`📍`), quién está presente (`👥`) y los
+ * nombres/posesiones vivos en la memoria.
  */
 export function consultaDelTurno({
   textoJugadora,
@@ -737,7 +839,9 @@ export function consultaDelTurno({
   /** Clima o atmósfera sensorial (🌤). */
   climaActual?: string;
 }): string {
-  const MAX_NOMBRES = 30;
+  const MAX_NOMBRES = 24;
+  const disparadores = detectarDisparadoresDeTurno(textoJugadora, ultimaNarracion);
+  const esContinuar = /^(\.|>|continuar|sigue|adelante)$/i.test((textoJugadora || '').trim());
 
   // Extraer términos del lugar actual (ciudad, distrito, edificio)
   const partesLugar = lugarActual
@@ -748,23 +852,30 @@ export function consultaDelTurno({
     : [];
   const lugarCadena = partesLugar.join(' ');
 
+  const explicitosCadena = disparadores.explicitos.join(' ');
+
   const partes = [
-    textoJugadora || '',
-    // Doblado: es lo único de aquí que describe el turno que se va a jugar.
-    textoJugadora || '',
+    // Menciones explícitas (@archivo o consulta:) triplicadas para mandar en BM25
+    explicitosCadena,
+    explicitosCadena,
+    explicitosCadena,
+    esContinuar ? '' : textoJugadora || '',
+    // Doblado: describe el turno que se va a jugar
+    esContinuar ? '' : textoJugadora || '',
     // El LUGAR de la escena (doblado para que la cantera del lugar suba de inmediato)
     lugarCadena,
     lugarCadena,
     // Quién está físicamente presente en la escena
     (presentesActuales || []).join(' '),
     (presentesActuales || []).join(' '),
-    (ultimaNarracion || '').slice(-700),
+    // Al pulsar "." heredamos algo más del último latido para no perder el hilo
+    (ultimaNarracion || '').slice(esContinuar ? -1100 : -800),
     climaActual || '',
     (nombres || []).slice(0, MAX_NOMBRES).join(' '),
-    // Repetido a propósito: en BM25 un término que aparece dos veces pesa más,
-    // y lo suyo tiene que competir con la narración reciente.
     (suyo || []).join(' '),
-    (suyo || []).join(' ')
+    (suyo || []).join(' '),
+    // Disparadores temáticos (combate, magia, fe, descanso, idiomas, intriga)
+    disparadores.terminosExtra.join(' ')
   ];
   return partes.filter(Boolean).join('\n');
 }
