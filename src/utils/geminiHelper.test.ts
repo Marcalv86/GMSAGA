@@ -374,3 +374,34 @@ test('parseRollRequests and stripRollRequests support both clean 🎲 lines and 
   const stripped = stripRollRequests(sample);
   assert.equal(stripped, 'El viento golpea la cubierta mientras buscas pistas.');
 });
+
+test('isFolderNotFoundError detects stale/moved local backup folder handles', async () => {
+  const { isFolderNotFoundError } = await import('./diskBackup');
+  assert.equal(isFolderNotFoundError({ name: 'NotFoundError', message: '' }), true);
+  assert.equal(
+    isFolderNotFoundError(new Error('A requested file or directory could not be found at the time an operation was processed.')),
+    true
+  );
+  assert.equal(isFolderNotFoundError(new Error('Permission denied')), false);
+});
+
+test('extractEditorialMeta extracts [OOC: ...] and Pendiente lines while preserving prose', async () => {
+  const { extractEditorialMeta } = await import('./editorialNotes');
+  const sample = [
+    '`[OOC: El reloj interno marca 1492, retomamos en 1440 CV.]`',
+    '',
+    '*Pendiente: Kimmuriel regresa al caer la noche con noticias y ropa limpia.*',
+    '',
+    '---',
+    '',
+    'La claridad gris y delgada del amanecer se cuela por las rendijas.'
+  ].join('\n');
+
+  const res = extractEditorialMeta(sample);
+  assert.deepEqual(res.oocNotes, ['El reloj interno marca 1492, retomamos en 1440 CV.']);
+  assert.deepEqual(res.pendingNotes, ['Kimmuriel regresa al caer la noche con noticias y ropa limpia.']);
+  assert.equal(res.hadSceneDividerAfterMeta, true);
+  assert.equal(res.cleanedText, 'La claridad gris y delgada del amanecer se cuela por las rendijas.');
+});
+
+

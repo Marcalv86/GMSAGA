@@ -10,6 +10,7 @@ import { parseRollRequests, stripRollRequests, stripStateTag, parsePreguntasDeMe
 import { formatNarrativeText } from '../utils/textFormatter';
 import { parseMessageSegments, RollBadgeCard } from './RollBadge';
 import { parseSceneHUD, SceneHUDCard } from './SceneHUDCard';
+import { extractEditorialMeta } from '../utils/editorialNotes';
 import {
   calendarioValido,
   fechaLegible
@@ -33,12 +34,16 @@ import {
 
 import {
   ArchiveRestore,
+  Bookmark,
   BookCheck,
   BookOpen,
+  ChevronDown,
+  ChevronRight,
   Clapperboard,
   Dices,
   Drama,
   FastForward,
+  Feather,
   Flame,
   Sparkles,
   Library,
@@ -110,24 +115,68 @@ const areChatMessageItemPropsEqual = (
   return true;
 };
 
-const MARKDOWN_COMPONENTS = {
-  p: ({ children }: any) => {
-    const str = Array.isArray(children)
-      ? children.map(c => (typeof c === 'string' ? c : '')).join('')
-      : typeof children === 'string'
-        ? children
-        : '';
-    const isDialogue = /^[—–\-"«]/.test(str.trim());
-    return (
-      <p className={isDialogue ? 'narrative-dialogue' : undefined}>
-        {children}
-      </p>
+const extractPlainText = (node: any): string => {
+  if (typeof node === 'string') return node;
+  if (typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(extractPlainText).join('');
+  if (node && typeof node === 'object' && node.props?.children) {
+    return extractPlainText(node.props.children);
+  }
+  return '';
+};
+
+const getDropCapTarget = (markdown: string): { prefix: string; line: number } | null => {
+  const lines = markdown.split('\n');
+  const firstNonEmptyIdx = lines.findIndex(l => l.trim().length > 0);
+  if (firstNonEmptyIdx === -1) return null;
+
+  const firstBlockLines: string[] = [];
+  for (let i = firstNonEmptyIdx; i < lines.length; i++) {
+    if (lines[i].trim() === '') break;
+    firstBlockLines.push(lines[i].trim());
+  }
+  const firstBlock = firstBlockLines.join(' ').trim();
+  if (!firstBlock || /^(#{1,6}\s|>|[-*+]\s|\d+\.\s|---+$|\*\*\*+$)/.test(firstBlock)) {
+    return null;
+  }
+
+  const plain = firstBlock
+    .replace(/[*_~`]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Solo aplicamos capitular a prosa que abre con letra (nunca en diálogos ni líneas muy cortas)
+  if (/^[—–\-"«“]/.test(plain)) return null;
+  if (!/^[A-ZÁÉÍÓÚÑÜ]/.test(plain) || plain.length < 65) return null;
+
+  return {
+    prefix: plain.slice(0, 48),
+    line: firstNonEmptyIdx + 1
+  };
+};
+
+const createMarkdownComponents = (dropCapTarget: { prefix: string; line: number } | null) => ({
+  p: ({ node, children }: any) => {
+    const str = extractPlainText(children).replace(/\s+/g, ' ').trim();
+    const isDialogue = /^[—–\-"«“]/.test(str);
+    const nodeLine: number | undefined = node?.position?.start?.line;
+    const isDropCap = Boolean(
+      dropCapTarget &&
+      !isDialogue &&
+      (nodeLine === undefined || nodeLine === dropCapTarget.line) &&
+      str.startsWith(dropCapTarget.prefix)
     );
+    const cls = isDialogue
+      ? 'narrative-dialogue'
+      : isDropCap
+        ? 'narrative-dropcap'
+        : undefined;
+    return <p className={cls}>{children}</p>;
   },
   strong: ({ children }: any) => <strong className="narrative-strong">{children}</strong>,
   em: ({ children }: any) => <em className="narrative-em">{children}</em>,
   blockquote: ({ children }: any) => <blockquote className="narrative-quote">{children}</blockquote>
-};
+});
 
 const ChatMessageItem = React.memo<ChatMessageItemProps>(({
   m,
@@ -160,15 +209,19 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
   // cuando se piden. Es estado del propio mensaje, no una prop, así que el memo
   // que evita repintar el capítulo entero sigue intacto.
   const [accionesAbiertas, setAccionesAbiertas] = useState(false);
+  const [oocExpanded, setOocExpanded] = useState(true);
   const mostrarAcciones = isLastMessage || accionesAbiertas;
 
-  // Memoización completa de análisis léxico, extracción de HUD, peticiones y formateo editorial
+  // Memoización completa de análisis léxico, extracción de HUD, notas editoriales y formateo
   const parsedData = useMemo(() => {
     if (!isModel) {
       return {
         rollRequests: [] as RollRequest[],
         invitaciones: [] as string[],
         sceneHUD: null,
+        oocNotes: [] as string[],
+        pendingNotes: [] as string[],
+        hadSceneDividerAfterMeta: false,
         preguntasDeMesa: [] as string[],
         isIncomplete: false,
         segments: parseMessageSegments(m.content).map(seg => ({
@@ -187,8 +240,13 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
     const { narrativeText: textWithoutHUD, sceneHUD: parsedHUD } = parseSceneHUD(contentSinInvitaciones);
     const preguntas = parsePreguntasDeMesa(textWithoutHUD);
     const incomplete = isNarrativeIncomplete(m.content) && rolls.length === 0 && preguntas.length === 0;
-    const cleanContent = stripStateTag(textWithoutHUD);
-    const segs = parseMessageSegments(cleanContent).map(seg => ({
+    const {
+      oocNotes,
+      pendingNotes,
+      cleanedText: textWithoutEditorialMeta,
+      hadSceneDividerAfterMeta
+    } = extractEditorialMeta(stripStateTag(textWithoutHUD));
+    const segs = parseMessageSegments(textWithoutEditorialMeta).map(seg => ({
       ...seg,
       formatted: seg.type === 'text' ? formatNarrativeText(seg.content) : ''
     }));
@@ -207,6 +265,9 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
       rollRequests: rolls,
       invitaciones: invs,
       sceneHUD: parsedHUD,
+      oocNotes,
+      pendingNotes,
+      hadSceneDividerAfterMeta,
       preguntasDeMesa: preguntas,
       isIncomplete: incomplete,
       segments: segs,
@@ -219,12 +280,18 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
     rollRequests,
     invitaciones,
     sceneHUD,
+    oocNotes,
+    pendingNotes,
+    hadSceneDividerAfterMeta,
     preguntasDeMesa,
     isIncomplete,
     segments,
     hasSyncTags,
     syncItems
   } = parsedData;
+
+  const hasEditorialHeader = Boolean(sceneHUD) || oocNotes.length > 0 || pendingNotes.length > 0;
+  const enableSceneDropCap = isModel && (Boolean(sceneHUD) || idx === 0 || hadSceneDividerAfterMeta);
 
   // Si por cualquier motivo hay un mensaje interno de transición de escena, nunca se debe mostrar en la crónica
   if (
@@ -340,6 +407,66 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
             <SceneHUDCard hud={sceneHUD} messageIndex={idx} project={project} />
           )}
 
+          {/* Notas editoriales de mesa ([OOC: ...], [Nota de Mesa: ...]) integradas con calidez */}
+          {isModel && oocNotes.length > 0 && (
+            <div className="mb-3 rounded-r-lg border-l-2 border-l-[var(--bronze)]/70 bg-[var(--glass)] px-3.5 py-2 text-xs font-lora text-[var(--text-secondary)]">
+              <button
+                type="button"
+                onClick={() => setOocExpanded(v => !v)}
+                className="w-full flex items-center justify-between gap-2 text-left cursor-pointer group"
+                aria-expanded={oocExpanded}
+              >
+                <span className="inline-flex items-center gap-1.5 font-cinzel text-[10px] font-bold uppercase tracking-wider text-[var(--bronze)] group-hover:text-[var(--accent)] transition-colors">
+                  <Feather className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  Nota de mesa
+                </span>
+                {oocExpanded ? (
+                  <ChevronDown className="w-3.5 h-3.5 opacity-60 shrink-0" aria-hidden="true" />
+                ) : (
+                  <ChevronRight className="w-3.5 h-3.5 opacity-60 shrink-0" aria-hidden="true" />
+                )}
+              </button>
+              {oocExpanded && (
+                <div className="mt-1.5 space-y-1 italic leading-relaxed text-[13px] text-[var(--text-secondary)]">
+                  {oocNotes.map((note, nIdx) => (
+                    <p key={`${idx}-ooc-${nIdx}`} className="m-0">
+                      {note}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Recordatorios de «Pendiente: ...» integrados antes del arranque literario */}
+          {isModel && pendingNotes.length > 0 && (
+            <div className="mb-3 flex flex-col gap-1 px-1 text-[13px] font-lora italic text-[var(--text-secondary)]">
+              {pendingNotes.map((item, pIdx) => (
+                <div key={`${idx}-pend-${pIdx}`} className="flex items-baseline gap-2 leading-snug">
+                  <Bookmark className="w-3.5 h-3.5 shrink-0 text-[var(--accent)] opacity-75 translate-y-[2px]" aria-hidden="true" />
+                  <span>
+                    <span className="font-cinzel not-italic text-[10px] font-bold uppercase tracking-wider text-[var(--accent)] mr-1.5">
+                      Pendiente
+                    </span>
+                    {item}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Filete carmesí fino entre el bloque de mesa/HUD y el arranque literario */}
+          {isModel && hasEditorialHeader && (oocNotes.length > 0 || pendingNotes.length > 0 || hadSceneDividerAfterMeta) && (
+            <div
+              className="my-4 h-px w-full"
+              style={{
+                background:
+                  'linear-gradient(90deg, transparent, var(--glass-border), var(--accent), var(--glass-border), transparent)'
+              }}
+              aria-hidden="true"
+            />
+          )}
+
           {/* ❓ LO QUE EL DIRECTOR TE ESTÁ PREGUNTANDO. Antes se borraba. */}
           {preguntasDeMesa.map((q, qIdx) => (
             <div
@@ -374,24 +501,30 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
               </span>
             </div>
           ) : (
-            segments.map((seg, sIdx) => {
-              if (seg.type === 'roll') {
+            (() => {
+              let firstTextSegmentRendered = false;
+              return segments.map((seg, sIdx) => {
+                if (seg.type === 'roll') {
+                  return (
+                    <div key={`${idx}-seg-${sIdx}`} className="my-2">
+                      <RollBadgeCard roll={seg.roll} />
+                    </div>
+                  );
+                }
+                const formatted = (seg as any).formatted || seg.content;
+                if (!formatted) return null;
+                const useDropCapHere = enableSceneDropCap && !firstTextSegmentRendered;
+                firstTextSegmentRendered = true;
+                const dropCapTarget = useDropCapHere ? getDropCapTarget(formatted) : null;
                 return (
-                  <div key={`${idx}-seg-${sIdx}`} className="my-2">
-                    <RollBadgeCard roll={seg.roll} />
+                  <div key={`${idx}-seg-${sIdx}`} className="markdown-body narrative-body">
+                    <ReactMarkdown components={createMarkdownComponents(dropCapTarget)}>
+                      {formatted}
+                    </ReactMarkdown>
                   </div>
                 );
-              }
-              const formatted = (seg as any).formatted || seg.content;
-              if (!formatted) return null;
-              return (
-                <div key={`${idx}-seg-${sIdx}`} className="markdown-body narrative-body">
-                  <ReactMarkdown components={MARKDOWN_COMPONENTS}>
-                    {formatted}
-                  </ReactMarkdown>
-                </div>
-              );
-            })
+              });
+            })()
           )}
 
           {invitaciones.length > 0 && isLastMessage && !isGenerating && (
@@ -539,10 +672,10 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
           pasar por encima, y en el móvil se toca el punteado.
         */}
         {!isEditing && (
-          <div className="mt-1.5 flex items-center gap-2">
+          <div className="mt-3 pt-2 border-t border-[var(--glass-border)]/45 w-full max-w-[900px] flex items-center gap-2.5">
             {turnNumber !== undefined && (
               <span
-                className="text-[10px] font-cinzel font-semibold tracking-wider text-[var(--text-secondary)] opacity-60 px-1 select-none shrink-0"
+                className="text-[10px] font-cinzel font-semibold tracking-wider text-[var(--text-secondary)] opacity-75 px-1 select-none shrink-0"
                 title={`Turno ${turnNumber} de este capítulo`}
               >
                 T{turnNumber}

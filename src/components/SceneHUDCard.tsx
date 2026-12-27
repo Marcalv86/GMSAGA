@@ -1,4 +1,13 @@
 import React from 'react';
+import {
+  Calendar,
+  CloudSun,
+  Droplet,
+  Hourglass,
+  MapPin,
+  Moon,
+  Users
+} from 'lucide-react';
 import { Project } from '../types';
 
 export interface SceneHUDData {
@@ -305,32 +314,144 @@ interface SceneHUDCardProps {
   project?: Project;
 }
 
+type HudChipKind = 'location' | 'time' | 'date' | 'moon' | 'weather' | 'users' | 'health';
+
+interface HudChip {
+  kind: HudChipKind;
+  text: string;
+}
+
+/**
+ * Divide una línea del HUD por «·» o «—», detecta el icono semántico de cada
+ * segmento (quitando emojis multicolor del sistema) y devuelve piezas limpias
+ * para pintarlas con iconos monocromos sin que el icono se separe del texto.
+ */
+export function parseHudHeaderChips(fullLocWithTime: string): HudChip[] {
+  const rawParts = fullLocWithTime
+    .split(/\s*[·•—]\s*/)
+    .map(p => p.trim())
+    .filter(Boolean);
+
+  const chips: HudChip[] = [];
+
+  for (let i = 0; i < rawParts.length; i++) {
+    const part = rawParts[i];
+    let kind: HudChipKind = i === 0 ? 'location' : 'location';
+    let clean = part;
+
+    if (/^(?:📍|🗺️?)\s*/u.test(clean)) {
+      kind = 'location';
+      clean = clean.replace(/^(?:📍|🗺️?)\s*/u, '');
+    } else if (/^(?:⌛|⏳|🕐|🕑|🕒|🕓|🕔|🕕|🕖|🕗|🕘|🕙|🕚|🕛|⏰)\s*/u.test(clean)) {
+      kind = 'time';
+      clean = clean.replace(/^(?:⌛|⏳|🕐|🕑|🕒|🕓|🕔|🕕|🕖|🕗|🕘|🕙|🕚|🕛|⏰)\s*/u, '');
+    } else if (/^(?:📅|🗓️?)\s*/u.test(clean)) {
+      kind = 'date';
+      clean = clean.replace(/^(?:📅|🗓️?)\s*/u, '');
+    } else if (/^(?:🌙|🌒|🌓|🌔|🌕|🌖|🌗|🌘|🌑|🌜|🌛)\s*/u.test(clean)) {
+      kind = 'moon';
+      clean = clean.replace(/^(?:🌙|🌒|🌓|🌔|🌕|🌖|🌗|🌘|🌑|🌜|🌛)\s*/u, '');
+    } else if (/^(?:🌤️?|⛅|🌧️?|⛈️?|🌩️?|❄️?|🌪️?|☀️|🌞|☁️|🌫️?)\s*/u.test(clean)) {
+      kind = 'weather';
+      clean = clean.replace(/^(?:🌤️?|⛅|🌧️?|⛈️?|🌩️?|❄️?|🌪️?|☀️|🌞|☁️|🌫️?)\s*/u, '');
+    } else if (/^(?:👥|👤)\s*/u.test(clean)) {
+      kind = 'users';
+      clean = clean.replace(/^(?:👥|👤)\s*/u, '');
+    } else if (/^(?:🩸|❤️)\s*/u.test(clean)) {
+      kind = 'health';
+      clean = clean.replace(/^(?:🩸|❤️)\s*/u, '');
+    } else if (i > 0) {
+      // Inferencia limpia cuando la línea ya fue dividida sin emojis (ej. fecha/momento del día)
+      if (/(?:alba|amanecer|mañana|mediodía|tarde|atardecer|anochecer|noche|madrugada|medianoche|\d{1,2}:\d{2})/i.test(clean)) {
+        kind = 'time';
+      } else if (/(?:decena|día\s+\d|\b\d{3,4}\s*(?:cv|dr|aby)\b|alturiak|martillo|ches|tarsakh|mirtul|kythorn|flamerule|eleasis|eleint|marpenoth|uktar|nightal)/i.test(clean)) {
+        kind = 'date';
+      } else if (/(?:cuarto\s+(?:menguante|creciente)|luna\s+(?:llena|nueva|creciente|menguante))/i.test(clean)) {
+        kind = 'moon';
+      }
+    }
+
+    clean = clean.trim();
+    if (clean) {
+      chips.push({ kind, text: clean });
+    }
+  }
+
+  return chips;
+}
+
+const HudChipIcon: React.FC<{ kind: HudChipKind }> = ({ kind }) => {
+  const cls = 'w-3.5 h-3.5 shrink-0 text-[var(--accent)] opacity-85';
+  switch (kind) {
+    case 'time':
+      return <Hourglass className={cls} aria-hidden="true" />;
+    case 'date':
+      return <Calendar className={cls} aria-hidden="true" />;
+    case 'moon':
+      return <Moon className={cls} aria-hidden="true" />;
+    case 'weather':
+      return <CloudSun className={cls} aria-hidden="true" />;
+    case 'users':
+      return <Users className={cls} aria-hidden="true" />;
+    case 'health':
+      return <Droplet className={cls} aria-hidden="true" />;
+    case 'location':
+    default:
+      return <MapPin className={cls} aria-hidden="true" />;
+  }
+};
+
 export const SceneHUDCard: React.FC<SceneHUDCardProps> = ({ hud }) => {
   const fullLocation = [hud.location, hud.subLocation, hud.region].filter(Boolean).join(' · ');
   const fullTime = [hud.date, hud.timeOfDay].filter(Boolean).join(' · ');
   const fullLocWithTime = fullTime ? `${fullLocation} — ${fullTime}` : fullLocation;
+  const headerChips = parseHudHeaderChips(fullLocWithTime);
   const weatherLine = [hud.weather, hud.light].filter(Boolean).join(' · ');
   const charactersLine = hud.characters.length > 0 ? hud.characters.join(' · ') : null;
+  const healthLine = [hud.hp, ...hud.conditions].filter(Boolean).join(' · ');
 
   return (
-    <div className="w-full mb-3 rounded-xl border border-[var(--glass-border)] bg-[color-mix(in_srgb,var(--surface)_85%,transparent)] px-3.5 py-2.5 text-xs font-lora shadow-2xs space-y-1.5 border-l-4 border-l-[var(--accent)] select-text">
-      <div className="font-cinzel font-bold text-xs sm:text-[13px] text-[var(--accent)] flex items-start gap-2 leading-snug">
-        <span className="shrink-0 select-none">📍</span>
-        <span>{fullLocWithTime}</span>
+    <div className="w-full mb-3.5 rounded-xl border border-[var(--glass-border)] bg-[color-mix(in_srgb,var(--surface-soft)_72%,var(--bg-color))] px-4 py-2.5 text-xs font-lora space-y-1.5 border-l-[3px] border-l-[var(--accent)] select-text">
+      <div className="font-cinzel font-bold text-[11px] sm:text-xs tracking-[0.03em] text-[var(--accent)] flex flex-wrap items-center gap-x-2 gap-y-1 leading-snug">
+        {headerChips.map((chip, i) => (
+          <React.Fragment key={`${chip.kind}-${i}`}>
+            {i > 0 && (
+              <span className="text-[var(--text-secondary)] opacity-45 select-none" aria-hidden="true">
+                ·
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <HudChipIcon kind={chip.kind} />
+              <span>{chip.text}</span>
+            </span>
+          </React.Fragment>
+        ))}
       </div>
-      {weatherLine && (
-        <div className="text-[var(--text-secondary)] flex items-start gap-2 leading-snug pl-0.5 text-[11px] sm:text-xs">
-          <span className="shrink-0 select-none">🌤</span>
-          <span>{weatherLine}</span>
-        </div>
-      )}
-      {charactersLine && (
-        <div className="text-[var(--text-primary)] flex items-start gap-2 leading-snug pl-0.5 text-[11px] sm:text-xs">
-          <span className="shrink-0 select-none">👥</span>
-          <span>{charactersLine}</span>
+
+      {(weatherLine || charactersLine || healthLine) && (
+        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 pt-0.5 text-[11px] sm:text-xs leading-snug">
+          {weatherLine && (
+            <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
+              <CloudSun className="w-3.5 h-3.5 shrink-0 text-[var(--bronze)]" aria-hidden="true" />
+              <span>{weatherLine}</span>
+            </span>
+          )}
+          {charactersLine && (
+            <span className="inline-flex items-center gap-1.5 text-[var(--text-primary)]">
+              <Users className="w-3.5 h-3.5 shrink-0 text-[var(--bronze)]" aria-hidden="true" />
+              <span>{charactersLine}</span>
+            </span>
+          )}
+          {healthLine && (
+            <span className="inline-flex items-center gap-1.5 text-[var(--accent)] font-medium">
+              <Droplet className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{healthLine}</span>
+            </span>
+          )}
         </div>
       )}
     </div>
   );
 };
+
 

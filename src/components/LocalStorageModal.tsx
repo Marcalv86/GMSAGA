@@ -154,6 +154,13 @@ export const LocalStorageModal: React.FC<LocalStorageModalProps> = ({
             'probablemente no cabe o algo se metió por medio. NO te fíes de esa copia. ' +
             'Comprueba el espacio libre, y si la carpeta está sincronizada con la nube prueba con una local.'
         );
+      } else if (saveRes.reason === 'folder-missing') {
+        setBackupFolder(null);
+        setBackupNeedsPermission(false);
+        setDiskFiles([]);
+        setFolderErrorMsg(
+          'La carpeta anterior ya no existe o se movió y se ha desvinculado automáticamente. Pulsa «Elegir Carpeta» para vincular otra.'
+        );
       } else {
         setFolderErrorMsg('No se pudo guardar la campaña en la carpeta.');
       }
@@ -222,6 +229,11 @@ export const LocalStorageModal: React.FC<LocalStorageModalProps> = ({
         setDiskFilesPermissionNeeded(false);
       } else if (res.permissionNeeded) {
         setDiskFilesPermissionNeeded(true);
+      } else if (res.folderMissing) {
+        setBackupFolder(null);
+        setBackupNeedsPermission(false);
+        setDiskFiles([]);
+        setFolderErrorMsg(res.error || 'La carpeta vinculada ya no existe o se movió y se ha desvinculado.');
       }
     } catch (err) {
       console.warn('Error listando archivos de disco:', err);

@@ -12,7 +12,16 @@ import {
   getStoredAutoFailover
 } from './geminiHelper';
 import { leerMesa } from './mesaStorage';
-import { logError } from './logger';
+import { logError, logWarn } from './logger';
+
+/** Detecta el NotFoundError de Chrome/Edge cuando la carpeta vinculada se movió, borró o caducó. */
+export function isFolderNotFoundError(err: unknown): boolean {
+  const e = err as { name?: string; message?: string } | null | undefined;
+  return (
+    e?.name === 'NotFoundError' ||
+    /requested file or directory could not be found/i.test(String(e?.message || err || ''))
+  );
+}
 
 /**
  * Copia automática de la campaña a una carpeta real del disco.
@@ -337,15 +346,13 @@ async function escribirCampanaAhora(
 
     return { written: true, fileName };
   } catch (err: any) {
-    const esCarpetaAusente =
-      err?.name === 'NotFoundError' ||
-      /requested file or directory could not be found/i.test(String(err?.message || err || ''));
-    if (esCarpetaAusente) {
-      logError(
+    if (isFolderNotFoundError(err)) {
+      // Desvinculamos el identificador roto de IndexedDB para que no repita el error en cada guardado.
+      await writeHandle(null);
+      logWarn(
         'storage',
-        'La carpeta local vinculada ya no existe o se movió',
-        new Error('Vuelve a elegir una carpeta en el botón Guardar (almacenamiento local).'),
-        { projectName: project.name }
+        'Carpeta local anterior desvinculada automáticamente',
+        'La carpeta vinculada ya no existía, se movió o caducó el enlace en Windows. Se ha desvinculado para evitar errores repetidos; tu campaña sigue guardada en el navegador y puedes vincular otra carpeta desde Copias.'
       );
       return { written: false, reason: 'folder-missing' };
     }
@@ -399,6 +406,7 @@ export async function listCampaignFilesFromDisk(): Promise<{
   files: DiskCampaignFile[];
   error?: string;
   permissionNeeded?: boolean;
+  folderMissing?: boolean;
 }> {
   const handle = await readHandle();
   if (!handle) return { ok: false, files: [], error: 'No hay carpeta vinculada.' };
@@ -457,6 +465,15 @@ export async function listCampaignFilesFromDisk(): Promise<{
     files.sort((a, b) => b.lastModified - a.lastModified);
     return { ok: true, files };
   } catch (err: any) {
+    if (isFolderNotFoundError(err)) {
+      await writeHandle(null);
+      return {
+        ok: false,
+        files: [],
+        folderMissing: true,
+        error: 'La carpeta vinculada ya no existe o se movió y se ha desvinculado automáticamente.'
+      };
+    }
     console.warn('Error listando archivos de carpeta en disco:', err);
     return { ok: false, files: [], error: err?.message || 'No se pudieron listar los archivos de la carpeta.' };
   }

@@ -393,11 +393,55 @@ html[data-theme='dark'] .narrative-body {
   margin-bottom: 0.5em;
 }
 
+/* Letra capitular editorial solo en el primer párrafo literario de apertura de escena */
+.narrative-body p.narrative-dropcap::first-letter {
+  font-family: 'Cinzel', Georgia, serif;
+  float: left;
+  font-size: 3.1rem;
+  line-height: 0.82;
+  padding-right: 0.45rem;
+  padding-top: 0.22rem;
+  padding-bottom: 0.04rem;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+/* Evita que notas breves entre comillas invertidas rompan el tono literario con Courier duro */
+.narrative-body code {
+  font-family: 'Lora', Georgia, serif;
+  font-style: italic;
+  font-size: 0.94em;
+  background: var(--glass);
+  color: var(--text-secondary);
+  padding: 0.08rem 0.35rem;
+  border-radius: 4px;
+}
+
+.narrative-body pre {
+  font-family: 'Lora', Georgia, serif;
+  font-style: italic;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  background: var(--glass);
+  border-left: 2px solid color-mix(in srgb, var(--bronze) 65%, transparent);
+  color: var(--text-secondary);
+  padding: 0.65rem 0.9rem;
+  border-radius: 0 8px 8px 0;
+  margin: 0.9rem 0;
+}
+
+.narrative-body pre code {
+  background: transparent;
+  padding: 0;
+  font-size: inherit;
+}
+
 .narrative-body hr {
   border: 0;
   height: 1px;
   background: linear-gradient(90deg, transparent, var(--glass-border), var(--accent), var(--glass-border), transparent);
-  margin: 2rem 0;
+  margin: 1.6rem 0;
 }
 
 @media (max-width: 640px) {

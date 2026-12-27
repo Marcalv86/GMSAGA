@@ -3,6 +3,7 @@ import {
   ArchiveRestore,
   BookOpen,
   BookCheck,
+  HardDrive,
   Library,
   Menu,
   Moon,
@@ -379,9 +380,9 @@ export default function App() {
         if (!res.written && res.reason !== 'no-folder') {
           falloEnDisco =
             res.reason === 'no-permission'
-              ? 'El navegador ha dejado de tener permiso para escribir en esa carpeta. Vuelve a elegirla en la pantalla de almacenamiento.'
+              ? 'El navegador ha dejado de tener permiso para escribir en esa carpeta. Ábrela de nuevo en «Carpeta local y copias» (junto a Guardar).'
               : res.reason === 'folder-missing'
-              ? 'La carpeta local que tenías vinculada ya no existe, se movió o cambió de nombre. Vuelve a elegir una carpeta desde el botón Guardar.'
+              ? 'La carpeta local que tenías vinculada ya no existe o se movió y se ha desvinculado automáticamente para que no vuelva a fallar. Si quieres copia en disco, elige una carpeta nueva desde el botón de copias junto a Guardar.'
               : res.reason === 'incompleta'
               ? 'La copia se escribió pero al releerla no sale entera. NO te fíes de ese archivo.'
               : 'No se ha podido escribir la copia en la carpeta. El archivo vacío que hubiera quedado se ha borrado para que no parezca una copia buena.';
@@ -392,8 +393,7 @@ export default function App() {
           isOpen: true,
           title: 'Guardado en el navegador, NO en la carpeta',
           message:
-            `Tu partida está a salvo en este navegador; lo que ha fallado es la copia en la carpeta.\n\n${falloEnDisco}\n\n` +
-            'Mira el registro de errores para el detalle.'
+            `Tu partida está a salvo en este navegador; lo que ha fallado es la copia en la carpeta.\n\n${falloEnDisco}`
         });
         return;
       }
@@ -6600,6 +6600,15 @@ export default function App() {
             >
               <Save className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">{isManuallySaved ? 'Guardado' : 'Guardar'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsLocalStorageModalOpen(true)}
+              className="p-1.5 rounded-lg border border-[var(--user-border)] text-[var(--text-secondary)] hover:text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer transition-colors"
+              title="Carpeta local y copias JSON"
+              aria-label="Carpeta local y copias"
+            >
+              <HardDrive className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
