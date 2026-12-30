@@ -1,6 +1,6 @@
 // Network-first PWA Service Worker for GM Studio
 // Keeps HTML/assets fresh on GitHub Pages while enabling reliable PWA installation and offline shell fallback.
-const CACHE_NAME = 'gm-studio-shell-v4';
+const CACHE_NAME = 'gm-studio-shell-v5';
 const SHELL_ASSETS = [
   './',
   './manifest.json',
@@ -38,10 +38,10 @@ self.addEventListener('fetch', event => {
   // Never intercept external API calls (Gemini, fonts, etc.)
   if (url.origin !== self.location.origin) return;
 
-  // Navigation requests (HTML): always try network first so updates deploy immediately
+  // Navigation requests (HTML): bypass browser HTTP cache so new GitHub Pages / PWA builds appear immediately
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-store' })
         .then(response => {
           if (response.ok) {
             const copy = response.clone();
