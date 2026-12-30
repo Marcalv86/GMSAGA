@@ -4175,6 +4175,13 @@ ${bloqueVivo}`;
     }
   }
 
+  // La API de Gemini / Gemma exige que el primer turno de `contents` sea `user`.
+  // Si el capítulo importado (o la ventana rodante) empieza por un turno del Narrador,
+  // anteponemos un ancla mínima de usuario para evitar errores 400 INVALID_ARGUMENT.
+  if (contents.length > 0 && contents[0].role === 'model') {
+    contents.unshift({ role: 'user', parts: [{ text: '(Inicio de la escena importada)' }] });
+  }
+
   /*
    * EN MODO MANUAL NO SE MANDA LA RESERVA DE DADOS.
    *

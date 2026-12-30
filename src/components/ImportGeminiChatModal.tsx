@@ -17,6 +17,9 @@ import {
   BookOpen,
   User,
   Feather,
+  Pencil,
+  Scissors,
+  ListStart,
 } from 'lucide-react';
 import { Message } from '../types';
 import {
@@ -24,6 +27,9 @@ import {
   ParsedImportedChat,
   invertChatRoles,
   mergeTurnWithPrevious,
+  splitTurnAt,
+  hasStructuredChatHtml,
+  extractDocxText,
 } from '../utils/geminiChatImport';
 
 export type ImportDestination = 'new_chapter' | 'append_current';
@@ -42,6 +48,12 @@ interface ImportGeminiChatModalProps {
   currentChapterName?: string;
   currentChapterMessageCount?: number;
   onConfirmImport: (payload: ImportedChatSubmission) => void;
+}
+
+function messagesToEditableTranscript(messages: Message[]): string {
+  return messages
+    .map(m => `${m.role === 'user' ? 'Tú dijiste' : 'Gemini dijo'}\n${m.content}`)
+    .join('\n\n');
 }
 
 export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
@@ -64,11 +76,23 @@ export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
   const [destination, setDestination] = useState<ImportDestination>('new_chapter');
   const [chapterTitle, setChapterTitle] = useState(defaultChapterTitle);
   const [expandedTurns, setExpandedTurns] = useState<Record<number, boolean>>({});
+  const [editingIdx, setEditingIdx] = useState<number | null>(null);
+  const [editDraft, setEditDraft] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const editTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const wasOpenRef = useRef(false);
 
+  const initialDestination: ImportDestination =
+    currentChapterName && currentChapterMessageCount === 0
+      ? 'append_current'
+      : 'new_chapter';
+
+  // Solo inicializar el estado cuando el modal pasa de cerrado -> abierto
+  // para no perder texto pegado o ediciones si un proceso en segundo plano
+  // actualiza el nombre o conteo de mensajes del capítulo activo.
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !wasOpenRef.current) {
       setStep('input');
       setRawText('');
       setLoadedFileName(null);
@@ -77,16 +101,37 @@ export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
       setParsed(null);
       setEditableMessages([]);
       setExpandedTurns({});
-      setChapterTitle(defaultChapterTitle);
-      setDestination(
-        currentChapterName && currentChapterMessageCount === 0
-          ? 'append_current'
-          : 'new_chapter'
+      setEditingIdx(null);
+      setEditDraft('');
+      setDestination(initialDestination);
+      setChapterTitle(
+        initialDestination === 'append_current' && currentChapterName
+          ? currentChapterName
+          : defaultChapterTitle
       );
     }
-  }, [isOpen, defaultChapterTitle, currentChapterName, currentChapterMessageCount]);
+    wasOpenRef.current = isOpen;
+  }, [isOpen, initialDestination, defaultChapterTitle, currentChapterName]);
 
   if (!isOpen) return null;
+
+  const enterReviewWithResult = (result: ParsedImportedChat, fallbackTitle?: string) => {
+    setParsed(result);
+    setEditableMessages(result.messages);
+    setExpandedTurns({});
+    setEditingIdx(null);
+    setEditDraft('');
+    if (result.suggestedTitle) {
+      setChapterTitle(result.suggestedTitle);
+    } else if (fallbackTitle) {
+      setChapterTitle(fallbackTitle);
+    } else if (destination === 'append_current' && currentChapterName) {
+      setChapterTitle(currentChapterName);
+    } else {
+      setChapterTitle(defaultChapterTitle);
+    }
+    setStep('review');
+  };
 
   const analyzeContent = (text: string, fileName?: string) => {
     setFileError(null);
@@ -95,15 +140,24 @@ export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
       setFileError(result.warnings[0] || 'No se encontraron mensajes en el texto proporcionado.');
       return;
     }
-    setParsed(result);
-    setEditableMessages(result.messages);
-    setExpandedTurns({});
-    if (result.suggestedTitle) {
-      setChapterTitle(result.suggestedTitle);
-    } else {
-      setChapterTitle(defaultChapterTitle);
+    enterReviewWithResult(result);
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    // Si el portapapeles trae HTML estructurado de gemini.google.com (<user-query> / <model-response>),
+    // lo aprovechamos para preservar roles y formato (**negrita**, *cursiva*) en lugar de perderlo como texto plano.
+    if (rawText.trim().length > 0) return;
+    const html = e.clipboardData?.getData('text/html') || '';
+    if (!html || !hasStructuredChatHtml(html)) return;
+
+    const htmlResult = parseExternalChat(html);
+    if (htmlResult.messages.length >= 2 || htmlResult.format === 'gemini_html') {
+      e.preventDefault();
+      setFileError(null);
+      setLoadedFileName(null);
+      setRawText(messagesToEditableTranscript(htmlResult.messages));
+      enterReviewWithResult(htmlResult);
     }
-    setStep('review');
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -119,6 +173,12 @@ export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
         const { extractPdfText } = await import('../utils/pdfText');
         const buf = await file.arrayBuffer();
         text = await extractPdfText(buf);
+      } else if (
+        file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+        /\.docx$/i.test(file.name)
+      ) {
+        const buf = await file.arrayBuffer();
+        text = await extractDocxText(buf);
       } else {
         text = await file.text();
       }
@@ -142,10 +202,67 @@ export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
   const handleMergeUp = (idx: number) => {
     setEditableMessages(prev => mergeTurnWithPrevious(prev, idx));
     setExpandedTurns({});
+    setEditingIdx(null);
+  };
+
+  const handleSplitTurn = (idx: number, splitPos?: number) => {
+    setEditableMessages(prev => {
+      const next = splitTurnAt(prev, idx, splitPos);
+      return next;
+    });
+    setExpandedTurns({});
+    setEditingIdx(null);
+    setEditDraft('');
   };
 
   const handleRemoveTurn = (idx: number) => {
     setEditableMessages(prev => prev.filter((_, i) => i !== idx));
+    setExpandedTurns({});
+    if (editingIdx === idx) {
+      setEditingIdx(null);
+      setEditDraft('');
+    }
+  };
+
+  const handleTrimBefore = (idx: number) => {
+    if (idx <= 0) return;
+    setEditableMessages(prev => prev.slice(idx));
+    setExpandedTurns({});
+    setEditingIdx(null);
+    setEditDraft('');
+  };
+
+  const handleStartEdit = (idx: number) => {
+    setEditingIdx(idx);
+    setEditDraft(editableMessages[idx]?.content || '');
+    setExpandedTurns(prev => ({ ...prev, [idx]: true }));
+  };
+
+  const handleSaveEdit = (idx: number) => {
+    const cleaned = editDraft.trim();
+    if (!cleaned) {
+      handleRemoveTurn(idx);
+      return;
+    }
+    setEditableMessages(prev =>
+      prev.map((m, i) => (i === idx ? { ...m, content: cleaned } : m))
+    );
+    setEditingIdx(null);
+    setEditDraft('');
+  };
+
+  const handleSplitAtCursor = (idx: number) => {
+    const el = editTextareaRef.current;
+    const cursor = el ? el.selectionStart : -1;
+    const cleaned = editDraft.trim();
+    if (!cleaned) return;
+    // Aplicar el borrador editado primero y dividir en la posición del cursor (o salto de párrafo)
+    setEditableMessages(prev => {
+      const withDraft = prev.map((m, i) => (i === idx ? { ...m, content: cleaned } : m));
+      return splitTurnAt(withDraft, idx, cursor > 0 && cursor < cleaned.length ? cursor : undefined);
+    });
+    setEditingIdx(null);
+    setEditDraft('');
     setExpandedTurns({});
   };
 
@@ -156,6 +273,7 @@ export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
   const handleReverseOrder = () => {
     setEditableMessages(prev => [...prev].reverse());
     setExpandedTurns({});
+    setEditingIdx(null);
   };
 
   const handleConfirm = () => {
@@ -171,6 +289,7 @@ export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
 
   const userCount = editableMessages.filter(m => m.role === 'user').length;
   const modelCount = editableMessages.filter(m => m.role === 'model').length;
+  const canEditTitle = destination === 'new_chapter' || currentChapterMessageCount === 0;
 
   return (
     <div
@@ -225,6 +344,7 @@ export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
                     </div>
                     <p className="text-[11px] sm:text-xs text-[var(--text-secondary)] font-lora mt-0.5">
                       Admite <span className="font-semibold">.txt</span>, <span className="font-semibold">.md</span>,{' '}
+                      <span className="font-semibold">.docx</span>,{' '}
                       <span className="font-semibold">.html</span> (Takeout o página de Gemini),{' '}
                       <span className="font-semibold">.json</span> (Takeout o AI Studio) y{' '}
                       <span className="font-semibold">.pdf</span>.
@@ -239,7 +359,7 @@ export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".txt,.md,.markdown,.html,.htm,.json,.pdf,text/plain,text/markdown,text/html,application/json,application/pdf"
+                  accept=".txt,.md,.markdown,.docx,.html,.htm,.json,.pdf,text/plain,text/markdown,text/html,application/json,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                   onChange={handleFileChange}
                   className="hidden"
                   aria-label="Seleccionar archivo de conversación de Gemini"
@@ -278,6 +398,7 @@ export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
                 <textarea
                   id="gemini-chat-paste-input"
                   value={rawText}
+                  onPaste={handlePaste}
                   onChange={e => {
                     setRawText(e.target.value);
                     if (fileError) setFileError(null);
@@ -316,15 +437,15 @@ export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
                   <div className="px-3.5 pb-3 pt-0.5 text-xs font-lora text-[var(--text-secondary)] space-y-2 border-t border-[var(--glass-border)]">
                     <p className="pt-2">
                       <strong className="text-[var(--text-primary)]">1. Copiar y pegar (lo más rápido):</strong>{' '}
-                      abre tu partida en <em>gemini.google.com</em>, selecciona la conversación, cópiala y pégala arriba. Limpiamos automáticamente botones como «Mostrar pensamiento», «Escuchar» o «Copiar».
+                      abre tu partida en <em>gemini.google.com</em>, selecciona la conversación, cópiala y pégala arriba. Detectamos automáticamente el HTML del portapapeles de Gemini, los botones («Mostrar pensamiento», «Escuchar», «Copiar») y los cambios de turno.
                     </p>
                     <p>
                       <strong className="text-[var(--text-primary)]">2. Desde Documentos de Google:</strong>{' '}
-                      exporta o pega la partida en un Doc, descárgalo como texto (<code className="text-[11px]">.txt</code>, <code className="text-[11px]">.md</code> o <code className="text-[11px]">.pdf</code>) y súbelo aquí. Si faltan encabezados, separa los turnos con <code className="text-[11px]">Tú:</code> y <code className="text-[11px]">Gemini:</code> o con una línea <code className="text-[11px]">---</code>.
+                      exporta o pega la partida en un Doc, descárgalo como <code className="text-[11px]">.txt</code>, <code className="text-[11px]">.md</code>, <code className="text-[11px]">.docx</code> o <code className="text-[11px]">.pdf</code> y súbelo aquí. Si faltan encabezados, separa los turnos con <code className="text-[11px]">Tú:</code> y <code className="text-[11px]">Gemini:</code> o con una línea <code className="text-[11px]">---</code>.
                     </p>
                     <p>
                       <strong className="text-[var(--text-primary)]">3. Google Takeout o AI Studio:</strong>{' '}
-                      puedes subir directamente <code className="text-[11px]">MyActivity.json</code>, <code className="text-[11px]">MyActivity.html</code> (de <em>Mi Actividad de Gemini</em>) o un <code className="text-[11px]">.json</code> de AI Studio; los ordenamos cronológicamente y podrás quitar turnos antes de importar.
+                      sube <code className="text-[11px]">MyActivity.json</code>, <code className="text-[11px]">MyActivity.html</code> (de <em>Mi Actividad de Gemini</em>) o un <code className="text-[11px]">.json</code> de AI Studio; los ordenamos cronológicamente y podrás recortar turnos anteriores en un clic.
                     </p>
                   </div>
                 )}
@@ -392,7 +513,12 @@ export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setDestination('new_chapter')}
+                      onClick={() => {
+                        setDestination('new_chapter');
+                        if (currentChapterName && chapterTitle === currentChapterName) {
+                          setChapterTitle(defaultChapterTitle);
+                        }
+                      }}
                       className={`px-2.5 py-2 rounded-lg border text-xs font-cinzel font-bold cursor-pointer transition-colors text-left flex items-center gap-1.5 ${
                         destination === 'new_chapter'
                           ? 'border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_12%,var(--surface))] text-[var(--accent)]'
@@ -405,7 +531,12 @@ export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
                     <button
                       type="button"
                       disabled={!currentChapterName}
-                      onClick={() => setDestination('append_current')}
+                      onClick={() => {
+                        setDestination('append_current');
+                        if (currentChapterName && chapterTitle === defaultChapterTitle) {
+                          setChapterTitle(currentChapterName);
+                        }
+                      }}
                       className={`px-2.5 py-2 rounded-lg border text-xs font-cinzel font-bold cursor-pointer transition-colors text-left flex items-center gap-1.5 disabled:opacity-40 ${
                         destination === 'append_current'
                           ? 'border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_12%,var(--surface))] text-[var(--accent)]'
@@ -430,15 +561,15 @@ export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
                     htmlFor="imported-chapter-title"
                     className="font-cinzel text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]"
                   >
-                    {destination === 'new_chapter' ? 'Título del capítulo' : 'Capítulo de destino'}
+                    {canEditTitle ? 'Título del capítulo' : 'Capítulo de destino'}
                   </label>
-                  {destination === 'new_chapter' ? (
+                  {canEditTitle ? (
                     <input
                       id="imported-chapter-title"
                       type="text"
                       value={chapterTitle}
                       onChange={e => setChapterTitle(e.target.value)}
-                      placeholder={defaultChapterTitle}
+                      placeholder={currentChapterName || defaultChapterTitle}
                       className="w-full rounded-lg border border-[var(--user-border)] bg-[var(--bg-color)] text-[var(--text-primary)] px-3 py-2 text-xs sm:text-sm font-cinzel focus:outline-none focus:border-[var(--accent)]"
                     />
                   ) : (
@@ -448,7 +579,7 @@ export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
                     >
                       {currentChapterName}{' '}
                       <span className="opacity-75">
-                        ({currentChapterMessageCount === 0 ? 'vacío' : `${currentChapterMessageCount} turnos actuales`})
+                        ({currentChapterMessageCount} turnos actuales)
                       </span>
                     </div>
                   )}
@@ -458,7 +589,7 @@ export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
               {/* Editable turns preview */}
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between text-[11px] font-lora text-[var(--text-secondary)]">
-                  <span>Pulsa en la etiqueta de cada turno para cambiar entre Jugadora y Narrador.</span>
+                  <span>Pulsa la etiqueta para alternar rol; puedes editar, dividir o unir turnos antes de importar.</span>
                 </div>
 
                 {editableMessages.length === 0 ? (
@@ -474,6 +605,7 @@ export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
                       const isUser = msg.role === 'user';
                       const isLong = msg.content.length > 260;
                       const isExpanded = Boolean(expandedTurns[idx]);
+                      const isEditing = editingIdx === idx;
                       const displayText =
                         isLong && !isExpanded ? `${msg.content.slice(0, 260).trimEnd()}…` : msg.content;
 
@@ -512,7 +644,31 @@ export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
                               )}
                             </div>
 
-                            <div className="flex items-center gap-1">
+                            <div className="flex items-center gap-0.5 sm:gap-1">
+                              {!isEditing && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEdit(idx)}
+                                  aria-label={`Editar turno ${idx + 1}`}
+                                  title="Editar texto de este turno"
+                                  className="px-1.5 py-0.5 rounded text-[10px] font-cinzel text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--glass)] flex items-center gap-1 cursor-pointer transition-colors"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                  <span className="hidden sm:inline">Editar</span>
+                                </button>
+                              )}
+                              {!isEditing && msg.content.includes('\n') && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSplitTurn(idx)}
+                                  aria-label={`Dividir turno ${idx + 1}`}
+                                  title="Separar este turno en dos (Jugadora / Narrador)"
+                                  className="px-1.5 py-0.5 rounded text-[10px] font-cinzel text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--glass)] flex items-center gap-1 cursor-pointer transition-colors"
+                                >
+                                  <Scissors className="w-3 h-3" />
+                                  <span className="hidden sm:inline">Dividir</span>
+                                </button>
+                              )}
                               {idx > 0 && (
                                 <button
                                   type="button"
@@ -522,7 +678,18 @@ export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
                                   className="px-1.5 py-0.5 rounded text-[10px] font-cinzel text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--glass)] flex items-center gap-1 cursor-pointer transition-colors"
                                 >
                                   <Merge className="w-3 h-3" />
-                                  <span className="hidden sm:inline">Unir arriba</span>
+                                  <span className="hidden sm:inline">Unir</span>
+                                </button>
+                              )}
+                              {idx > 0 && editableMessages.length >= 6 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleTrimBefore(idx)}
+                                  aria-label={`Quitar los ${idx} turnos anteriores`}
+                                  title={`Empezar aquí (quitar los ${idx} turnos anteriores)`}
+                                  className="p-1 rounded text-[var(--text-secondary)] hover:text-amber-700 dark:hover:text-amber-400 hover:bg-amber-500/10 cursor-pointer transition-colors"
+                                >
+                                  <ListStart className="w-3.5 h-3.5" />
                                 </button>
                               )}
                               <button
@@ -537,19 +704,63 @@ export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
                             </div>
                           </div>
 
-                          <p className="text-xs font-lora text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed break-words">
-                            {displayText}
-                          </p>
-                          {isLong && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedTurns(prev => ({ ...prev, [idx]: !prev[idx] }))
-                              }
-                              className="mt-1 text-[11px] font-cinzel font-semibold text-[var(--accent)] hover:underline cursor-pointer"
-                            >
-                              {isExpanded ? 'Ver menos' : 'Ver turno completo'}
-                            </button>
+                          {isEditing ? (
+                            <div className="flex flex-col gap-2">
+                              <textarea
+                                ref={editTextareaRef}
+                                value={editDraft}
+                                onChange={e => setEditDraft(e.target.value)}
+                                rows={5}
+                                className="w-full rounded-md border border-[var(--accent)]/60 bg-[var(--surface)] text-[var(--text-primary)] p-2 text-xs font-lora leading-relaxed focus:outline-none resize-y"
+                              />
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleSplitAtCursor(idx)}
+                                  className="px-2 py-1 rounded border border-[var(--user-border)] text-[11px] font-cinzel text-[var(--text-secondary)] hover:text-[var(--accent)] hover:border-[var(--accent)] flex items-center gap-1 cursor-pointer transition-colors"
+                                  title="Coloca el cursor donde empieza el siguiente turno y pulsa aquí"
+                                >
+                                  <Scissors className="w-3 h-3" />
+                                  Dividir en el cursor
+                                </button>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingIdx(null);
+                                      setEditDraft('');
+                                    }}
+                                    className="px-2.5 py-1 rounded border border-[var(--user-border)] text-[11px] font-cinzel text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                                  >
+                                    Cancelar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSaveEdit(idx)}
+                                    className="px-2.5 py-1 rounded bg-[var(--accent)] text-[var(--on-accent)] text-[11px] font-cinzel font-bold cursor-pointer"
+                                  >
+                                    Guardar
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <p className="text-xs font-lora text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed break-words">
+                                {displayText}
+                              </p>
+                              {isLong && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedTurns(prev => ({ ...prev, [idx]: !prev[idx] }))
+                                  }
+                                  className="mt-1 text-[11px] font-cinzel font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+                                >
+                                  {isExpanded ? 'Ver menos' : 'Ver turno completo'}
+                                </button>
+                              )}
+                            </>
                           )}
                         </div>
                       );
@@ -566,7 +777,10 @@ export const ImportGeminiChatModal: React.FC<ImportGeminiChatModalProps> = ({
           {step === 'review' ? (
             <button
               type="button"
-              onClick={() => setStep('input')}
+              onClick={() => {
+                setEditingIdx(null);
+                setStep('input');
+              }}
               className="px-3 py-2 rounded-lg border border-[var(--user-border)] text-xs font-cinzel font-bold text-[var(--text-secondary)] hover:text-[var(--accent)] hover:border-[var(--accent)] flex items-center gap-1.5 cursor-pointer transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5" />

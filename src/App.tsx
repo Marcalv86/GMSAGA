@@ -3151,14 +3151,20 @@ export default function App() {
     if (!currentPId || !currentProject || payload.messages.length === 0) return;
 
     if (payload.destination === 'append_current' && currentChat) {
+      const wasEmpty = (currentChat.messages || []).length === 0;
+      const desiredTitle = payload.chapterTitle.trim();
+      const finalName = wasEmpty && desiredTitle ? desiredTitle : currentChat.name;
       const updated = currentChats.map(ch =>
         ch.id === currentChat.id
           ? {
               ...ch,
+              name: finalName,
+              autoTitled: wasEmpty && desiredTitle ? true : ch.autoTitled,
               messages: [...(ch.messages || []), ...payload.messages],
             }
           : ch
       );
+      currentChatsRef.current = updated;
       setCurrentChats(updated);
       saveLocalChats(currentPId, updated);
       setActiveTab('chat');
@@ -3167,9 +3173,9 @@ export default function App() {
       }
       logInfo(
         'storage',
-        `Chat importado en «${currentChat.name}»`,
+        `Chat importado en «${finalName}»`,
         `${payload.messages.length} turnos añadidos (${payload.sourceLabel}).`,
-        { projectName: currentProject.name, chatName: currentChat.name }
+        { projectName: currentProject.name, chatName: finalName }
       );
       return;
     }
@@ -3183,6 +3189,7 @@ export default function App() {
     };
 
     const updated = [...currentChats, newChat];
+    currentChatsRef.current = updated;
     setCurrentChats(updated);
     saveLocalChats(currentPId, updated);
     setCurrentChatId(newChatId);

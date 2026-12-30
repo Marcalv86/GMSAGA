@@ -5,7 +5,10 @@ import {
   htmlFragmentToText,
   invertChatRoles,
   mergeTurnWithPrevious,
+  splitTurnAt,
+  hasStructuredChatHtml,
 } from './geminiChatImport';
+import { reconstructPdfPageLines } from './pdfText';
 
 test('parsea texto copiado de gemini.google.com en español y limpia botones de interfaz', () => {
   const raw = `
@@ -51,6 +54,62 @@ Gemini puede cometer errores, así que verifica sus respuestas.
   assert.ok(res.cleanedNoiseLines >= 5);
 });
 
+test('no mezcla el primer mensaje del usuario sin cabecera dentro de la respuesta de Gemini', () => {
+  const raw = `Me acerco a la taberna bajo la lluvia y empujo la puerta de roble.
+
+Gemini dijo
+El humo de pipa te golpea el rostro nada más cruzar el umbral.`;
+
+  const res = parseExternalChat(raw);
+  assert.equal(res.messages.length, 2);
+  assert.equal(res.messages[0].role, 'user');
+  assert.equal(res.messages[0].content, 'Me acerco a la taberna bajo la lluvia y empujo la puerta de roble.');
+  assert.equal(res.messages[1].role, 'model');
+  assert.equal(res.messages[1].content, 'El humo de pipa te golpea el rostro nada más cruzar el umbral.');
+});
+
+test('detecta cambio a turno del Narrador con «Mostrar pensamiento» aunque falte «Gemini dijo»', () => {
+  const raw = `Tú dijiste
+Inspecciono el sello de lacre del sobre antes de romperlo.
+
+Mostrar pensamiento
+El lacre es rojo oscuro, con el emblema de una torre partida.
+Escuchar
+Copiar
+
+Tú dijiste
+Lo guardo sin abrir y bajo a cubierta.
+
+Show thinking
+La brisa marina huele a salitre y brea fresca.`;
+
+  const res = parseExternalChat(raw);
+  assert.equal(res.format, 'gemini_text');
+  assert.equal(res.messages.length, 4);
+  assert.equal(res.messages[0].role, 'user');
+  assert.match(res.messages[0].content, /sello de lacre/);
+  assert.equal(res.messages[1].role, 'model');
+  assert.match(res.messages[1].content, /torre partida/);
+  assert.equal(res.messages[2].role, 'user');
+  assert.equal(res.messages[3].role, 'model');
+  assert.match(res.messages[3].content, /salitre y brea/);
+});
+
+test('no divide falsamente prosa literaria por cursivas como *Tú* o _Yo_', () => {
+  const raw = `**Tú:** Le miro fijamente.
+**Gemini:** El capitán sonríe con ironía.
+
+*Tú*
+
+—Solo tú te atreverías a entrar aquí sin escolta —murmura.`;
+
+  const res = parseExternalChat(raw);
+  assert.equal(res.messages.length, 2);
+  assert.equal(res.messages[0].role, 'user');
+  assert.equal(res.messages[1].role, 'model');
+  assert.match(res.messages[1].content, /\*Tú\*/);
+});
+
 test('parsea etiquetas Markdown e inline sin romper diálogos literarios', () => {
   const raw = `
 **Tú:** Le digo con calma: —Tú no sabes quién me envía.
@@ -76,21 +135,27 @@ Una lluvia fina empieza a caer sobre los adoquines.
   assert.equal(res.messages[3].role, 'model');
 });
 
-test('parsea Google Takeout MyActivity.json en orden cronológico (más antiguo primero)', () => {
+test('parsea Google Takeout MyActivity.json cronológicamente e ignora registros sin conversación', () => {
   const takeoutJson = JSON.stringify([
+    {
+      header: 'Gemini Apps',
+      title: 'Has usado Aplicaciones de Gemini',
+      time: '2026-03-14T21:25:00.000Z',
+      products: ['Gemini Apps'],
+    },
     {
       header: 'Gemini Apps',
       title: 'Has introducido la petición Abro el cofre con cuidado.',
       time: '2026-03-14T21:20:00.000Z',
       products: ['Gemini Apps'],
-      safeHtmlItem: [{ html: '<p>Dentro brilla una <em>llave de bronce</em>.</p>' }],
+      safeHtmlItem: [{ html: '<p>Dentro brilla una <em>llave de bronce</em> con inscripci&oacute;n &ntilde;.</p>' }],
     },
     {
       header: 'Gemini Apps',
       title: 'Prompted Entro en la biblioteca abandonada.',
       time: '2026-03-14T21:10:00.000Z',
       products: ['Gemini Apps'],
-      safeHtmlItem: [{ html: '<p>El polvo cubre las estanterías.</p><p>Al fondo hay un cofre.</p>' }],
+      safeHtmlItem: [{ html: '<p>El polvo cubre las estanter&iacute;as.</p><p>&iquest;Qu&eacute; buscas?</p>' }],
     },
     {
       header: 'YouTube',
@@ -102,48 +167,56 @@ test('parsea Google Takeout MyActivity.json en orden cronológico (más antiguo 
 
   const res = parseExternalChat(takeoutJson, { fileName: 'MyActivity.json' });
   assert.equal(res.format, 'takeout_json');
-  assert.equal(res.suggestedTitle, undefined); // ignora nombre genérico MyActivity
+  assert.equal(res.suggestedTitle, undefined);
   assert.equal(res.messages.length, 4);
   assert.equal(res.messages[0].role, 'user');
   assert.equal(res.messages[0].content, 'Entro en la biblioteca abandonada.');
   assert.equal(res.messages[1].role, 'model');
-  assert.match(res.messages[1].content, /polvo cubre/);
+  assert.match(res.messages[1].content, /estanterías/);
+  assert.match(res.messages[1].content, /¿Qué buscas\?/);
   assert.equal(res.messages[2].role, 'user');
   assert.equal(res.messages[2].content, 'Abro el cofre con cuidado.');
   assert.equal(res.messages[3].role, 'model');
-  assert.match(res.messages[3].content, /\*llave de bronce\*/);
+  assert.match(res.messages[3].content, /inscripción ñ/);
 });
 
-test('parsea página HTML guardada de Gemini (<user-query> / <model-response>)', () => {
+test('parsea HTML de Gemini eliminando <model-thoughts>, <button> y <mat-icon>', () => {
   const html = `<!doctype html>
 <html>
 <head><title>Emboscada en el muelle - Gemini</title></head>
 <body>
-  <user-query><p>Lanzo <strong>Fuego feérico</strong> sobre las sombras.</p></user-query>
+  <user-query>
+    <span class="cdk-visually-hidden">Tú dijiste</span>
+    <p>Lanzo <strong>Fuego fe&eacute;rico</strong> sobre las sombras.</p>
+  </user-query>
   <model-response>
-    <p>Un halo violeta perfila a tres figuras agazapadas tras los barriles.</p>
-    <button>Escuchar</button>
-    <button>Copiar</button>
+    <model-thoughts><div>Pensamiento interno secreto del modelo que NO debe aparecer</div></model-thoughts>
+    <div class="response-text"><p>Un halo violeta perfila a tres figuras agazapadas tras los barriles.</p></div>
+    <message-actions><button><mat-icon>thumb_up</mat-icon>Me gusta</button><button>Copiar</button></message-actions>
   </model-response>
 </body>
 </html>`;
 
+  assert.equal(hasStructuredChatHtml(html), true);
   const res = parseExternalChat(html, { fileName: 'gemini.html' });
   assert.equal(res.format, 'gemini_html');
   assert.equal(res.suggestedTitle, 'Emboscada en el muelle');
   assert.equal(res.messages.length, 2);
   assert.equal(res.messages[0].role, 'user');
-  assert.match(res.messages[0].content, /\*\*Fuego feérico\*\*/);
+  assert.equal(res.messages[0].content, 'Lanzo **Fuego feérico** sobre las sombras.');
   assert.equal(res.messages[1].role, 'model');
-  assert.doesNotMatch(res.messages[1].content, /Escuchar|Copiar/);
+  assert.equal(res.messages[1].content, 'Un halo violeta perfila a tres figuras agazapadas tras los barriles.');
+  assert.doesNotMatch(res.messages[1].content, /Pensamiento interno|thumb_up|Copiar/);
 });
 
-test('parsea Google Takeout MyActivity.html en orden cronológico', () => {
+test('parsea Google Takeout MyActivity.html con <div> anidados y prompts multilínea sin truncar', () => {
   const html = `<!doctype html>
 <html><body>
   <div class="outer-cell">
     <div class="content-cell mdl-cell--6-col">
-      Has preguntado Salgo a cubierta.<br>14 mar 2026, 22:05:00 CET<br><p>El viento del norte golpea las velas.</p>
+      Has preguntado Salgo a cubierta.<br>Miro hacia la proa con cautela.<br>14 mar 2026, 22:05:00 CET<br>
+      <div class="inner-box"><p>El viento del norte golpea las velas.</p></div>
+      <p>Una sombra cruza el palo mayor.</p>
     </div>
   </div>
   <div class="outer-cell">
@@ -158,8 +231,27 @@ test('parsea Google Takeout MyActivity.html en orden cronológico', () => {
   assert.equal(res.messages.length, 4);
   assert.equal(res.messages[0].content, 'Subo al barco antes del alba.');
   assert.equal(res.messages[1].content, 'La pasarela cruje bajo tus botas.');
-  assert.equal(res.messages[2].content, 'Salgo a cubierta.');
-  assert.equal(res.messages[3].content, 'El viento del norte golpea las velas.');
+  assert.match(res.messages[2].content, /Salgo a cubierta\.\n\nMiro hacia la proa con cautela\./);
+  assert.match(res.messages[3].content, /El viento del norte golpea las velas\./);
+  assert.match(res.messages[3].content, /Una sombra cruza el palo mayor\./);
+});
+
+test('reconstruye saltos de línea y párrafos desde ítems de PDF para detectar turnos correctamente', () => {
+  const pdfItems = [
+    { str: 'Tú dijiste', height: 12, transform: [12, 0, 0, 12, 72, 700] },
+    { str: 'Empujo la puerta', height: 12, transform: [12, 0, 0, 12, 72, 684] },
+    { str: 'de la cripta.', height: 12, transform: [12, 0, 0, 12, 165, 684] },
+    { str: 'Gemini dijo', height: 12, transform: [12, 0, 0, 12, 72, 650] },
+    { str: 'Un aire helado escapa del interior.', height: 12, transform: [12, 0, 0, 12, 72, 634] },
+  ];
+
+  const reconstructed = reconstructPdfPageLines(pdfItems);
+  const res = parseExternalChat(reconstructed, { fileName: 'Sesion_Cripta.pdf' });
+  assert.equal(res.messages.length, 2);
+  assert.equal(res.messages[0].role, 'user');
+  assert.equal(res.messages[0].content, 'Empujo la puerta de la cripta.');
+  assert.equal(res.messages[1].role, 'model');
+  assert.equal(res.messages[1].content, 'Un aire helado escapa del interior.');
 });
 
 test('parsea Google AI Studio JSON omitiendo bloques de pensamiento (isThought)', () => {
@@ -182,7 +274,7 @@ test('parsea Google AI Studio JSON omitiendo bloques de pensamiento (isThought)'
   assert.doesNotMatch(res.messages[1].content, /Pensamiento interno/);
 });
 
-test('soporta separadores --- y fallback de bloque único + utilidades de edición', () => {
+test('soporta separadores --- y utilidades de edición (invertir, unir y dividir)', () => {
   const sepRes = parseExternalChat('Me agacho tras el muro.\n\n---\n\nLos pasos se detienen a dos metros.');
   assert.equal(sepRes.format, 'separator_text');
   assert.equal(sepRes.messages.length, 2);
@@ -197,11 +289,15 @@ test('soporta separadores --- y fallback de bloque único + utilidades de edici�
   assert.equal(merged.length, 1);
   assert.match(merged[0].content, /Me agacho tras el muro\.\n\nLos pasos se detienen/);
 
-  const single = parseExternalChat('📍 Muelle Norte · Luskan\n\nLa niebla cubre el agua.');
-  assert.equal(single.format, 'single_block');
-  assert.equal(single.messages.length, 1);
-  assert.equal(single.messages[0].role, 'model');
-  assert.ok(single.warnings.length > 0);
+  const splitBack = splitTurnAt(merged, 0);
+  assert.equal(splitBack.length, 2);
+  assert.equal(splitBack[0].role, 'model');
+  assert.equal(splitBack[0].content, 'Me agacho tras el muro.');
+  assert.equal(splitBack[1].role, 'user');
+  assert.equal(splitBack[1].content, 'Los pasos se detienen a dos metros.');
 
-  assert.equal(htmlFragmentToText('<p>Hola &mdash; <em>mundo</em></p>'), 'Hola — *mundo*');
+  assert.equal(
+    htmlFragmentToText('<p>Hola &mdash; <em>mundo</em> &iquest;c&oacute;mo est&aacute;s?</p>'),
+    'Hola — *mundo* ¿cómo estás?'
+  );
 });
