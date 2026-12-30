@@ -1,8 +1,8 @@
 import React from 'react';
-import { Dices, Sparkles, AlertTriangle, Flame } from 'lucide-react';
+import { Boxes, Dices, Sparkles, AlertTriangle, Flame } from 'lucide-react';
 
 interface RollInfo {
-  type: 'skill' | 'simple' | 'oracle_query' | 'oracle_meaning' | 'dm';
+  type: 'skill' | 'simple' | 'oracle_query' | 'oracle_meaning' | 'story_cubes' | 'dm';
   skillName?: string;
   sides?: number;
   natural?: number;
@@ -12,6 +12,8 @@ interface RollInfo {
   d100Result?: number;
   d100Pair?: [number, number];
   isDouble?: boolean;
+  cubes?: string[];
+  cubesContext?: string;
   dmContext?: string;
   /**
    * Contra qué se tira cuando no es una CD numérica: «Engaño pasivo», «SAB
@@ -36,6 +38,7 @@ const PATRONES = {
   simple: String.raw`\[\s*Tirada\s+d(\d+)\s*:\s*(\d+)\s*\]`,
   oraculoPregunta: String.raw`\[\s*Or[aá]culo\s*—\s*[«"']?([^»"'\n|]+?)[»"']?\s*\|\s*probabilidad\s*:\s*([^|\n]+?)\s*\|\s*d100\s*=\s*(\d+)(?:\s*\|\s*D[ÍI]GITOS\s+REPETIDOS)?\s*\]`,
   oraculoSignificado: String.raw`\[\s*Or[aá]culo\s*—\s*descubrir\s+significado\s*\|\s*d100\s*=\s*(\d+)\s+y\s+(\d+)\s*\]`,
+  storyCubes: String.raw`\[\s*Story\s*Cubes?(?:\s*\(\s*\d+\s*\))?(?:\s*[—–-]\s*([^:\]\n]+))?\s*:\s*([^\]\n]+)\s*\]`,
   /**
    * Patrón flexible para cualquier tirada de DM, PNJ, Oculta o Resolución con corchetes.
    * Cubre todas las variantes de sintaxis generadas en mesa:
@@ -246,6 +249,26 @@ export function parseMessageSegments(text: string): MessageSegment[] {
       endIndex: match.index + rawText.length,
       roll: { type: 'oracle_meaning', d100Pair: [a, b], rawText }
     });
+  }
+
+  // 4b. Story Cubes
+  const storyCubesRegex = nuevaRegex(PATRONES.storyCubes);
+  while ((match = storyCubesRegex.exec(text)) !== null) {
+    const rawText = match[0];
+    const cubesContext = match[1]?.trim() || undefined;
+    const cubesBody = (match[2] || '').trim();
+    const cubes = cubesBody
+      .split(/\s*[·•,|]\s*/)
+      .map(s => s.trim())
+      .filter(Boolean);
+    // Solo tratar como resultado si hay símbolos (y no una petición puramente numérica tipo [Story Cubes: 2])
+    if (cubes.length > 0 && !(cubes.length === 1 && /^\d+$/.test(cubes[0]))) {
+      items.push({
+        index: match.index,
+        endIndex: match.index + rawText.length,
+        roll: { type: 'story_cubes', cubes, cubesContext, rawText }
+      });
+    }
   }
 
   const isOverlapping = (idx: number, end: number) => items.some(it => Math.max(it.index, idx) < Math.min(it.endIndex, end));
@@ -490,6 +513,35 @@ export const RollBadgeCard: React.FC<{ roll: RollInfo }> = ({ roll }) => {
         </div>
         <div className="text-xs text-[var(--text-secondary)]">
           Acción y Tema: d100 = <strong className="text-teal-700 dark:text-teal-300 font-cinzel">{roll.d100Pair?.[0]}</strong> y <strong className="text-teal-700 dark:text-teal-300 font-cinzel">{roll.d100Pair?.[1]}</strong>
+        </div>
+      </div>
+    );
+  }
+
+  if (roll.type === 'story_cubes' && roll.cubes?.length) {
+    return (
+      <div className="my-2 p-2.5 sm:p-3 rounded-xl border border-[color-mix(in_srgb,var(--bronze)_45%,transparent)] bg-[color-mix(in_srgb,var(--surface-soft)_80%,var(--bg-color))] border-l-[3px] border-l-[var(--bronze)] shadow-xs space-y-2 font-lora">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 text-[11px] font-cinzel font-bold uppercase tracking-[0.06em] text-[var(--bronze)]">
+            <Boxes className="w-3.5 h-3.5 shrink-0" />
+            <span>Story Cubes ({roll.cubes.length})</span>
+          </div>
+          {roll.cubesContext && (
+            <span className="text-[11px] italic text-[var(--text-secondary)]">
+              {roll.cubesContext}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {roll.cubes.map((symbol, i) => (
+            <span
+              key={`${symbol}-${i}`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--glass-border)] bg-[var(--surface)] text-xs font-cinzel font-semibold text-[var(--text-primary)] shadow-2xs"
+            >
+              <span className="text-[10px] font-bold text-[var(--accent)] opacity-75">{i + 1}</span>
+              <span>{symbol}</span>
+            </span>
+          ))}
         </div>
       </div>
     );

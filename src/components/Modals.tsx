@@ -28,6 +28,11 @@ import {
   getStoredKeyRotationMode,
   setStoredKeyRotationMode,
   KeyRotationMode,
+  PrepaidKeyMode,
+  getStoredPrepaidApiKey,
+  setStoredPrepaidApiKey,
+  getStoredPrepaidKeyMode,
+  setStoredPrepaidKeyMode,
   SafetyThreshold,
   ThinkingLevelSetting,
   describeApiError,
@@ -42,7 +47,14 @@ import {
   esGemini4,
   supportsSamplingParams
 } from '../utils/geminiHelper';
-import { ResumenUso, borrarUso, resumirUso } from '../utils/usageStats';
+import {
+  ResumenUso,
+  borrarUso,
+  resumirUso,
+  UsoPrepago,
+  leerUsoPrepago,
+  borrarUsoPrepago
+} from '../utils/usageStats';
 
 import {
   Brain,
@@ -70,7 +82,9 @@ import {
   CheckCircle2,
   XCircle,
   AlertCircle,
-  Clock
+  Clock,
+  Wallet,
+  RotateCcw
 } from 'lucide-react';
 export interface PromptConfig {
   isOpen: boolean;
@@ -152,6 +166,12 @@ export const ApiKeyModal: React.FC<{
   const [historyWindow, setHistoryWindow] = useState<HistoryWindowSetting>(getStoredHistoryWindow());
   const [keyRotationMode, setKeyRotationMode] = useState<KeyRotationMode>(getStoredKeyRotationMode());
   const [apiKeysList, setApiKeysList] = useState<string[]>(getStoredApiKeys());
+  const [prepaidKeyInput, setPrepaidKeyInput] = useState<string>(getStoredPrepaidApiKey());
+  const [prepaidKeyMode, setPrepaidKeyMode] = useState<PrepaidKeyMode>(getStoredPrepaidKeyMode());
+  const [showPrepaidKey, setShowPrepaidKey] = useState(false);
+  const [prepaidDiagnostic, setPrepaidDiagnostic] = useState<ApiKeyDiagnostic | null>(null);
+  const [isTestingPrepaidKey, setIsTestingPrepaidKey] = useState(false);
+  const [usoPrepago, setUsoPrepago] = useState<UsoPrepago>(() => leerUsoPrepago());
   const [newKeyInput, setNewKeyInput] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [showBatchBox, setShowBatchBox] = useState(false);
@@ -352,11 +372,32 @@ export const ApiKeyModal: React.FC<{
     URL.revokeObjectURL(url);
   };
 
+  const handleTestPrepaidKey = async () => {
+    const clean = cleanApiKey(prepaidKeyInput);
+    if (!clean) return;
+    setIsTestingPrepaidKey(true);
+    setPrepaidDiagnostic(null);
+    try {
+      let res = await testSingleApiKey(clean);
+      if (res.status === 'valid') {
+        res = await testKeyAgainstModel(clean, selectedModel || DEFAULT_MODEL_ID);
+      }
+      setPrepaidDiagnostic(res);
+    } finally {
+      setIsTestingPrepaidKey(false);
+    }
+  };
+
   useEffect(() => {
     if (isOpen) {
-      setKeyInput(currentKey || '');
-      setApiKeysList(getStoredApiKeys());
+      const storedFree = getStoredApiKeys();
+      setKeyInput(storedFree[0] || '');
+      setApiKeysList(storedFree);
       setKeyRotationMode(getStoredKeyRotationMode());
+      setPrepaidKeyInput(getStoredPrepaidApiKey());
+      setPrepaidKeyMode(getStoredPrepaidKeyMode());
+      setPrepaidDiagnostic(null);
+      setUsoPrepago(leerUsoPrepago());
       setSelectedModel(currentModel || DEFAULT_MODEL_ID);
       setSelectedBackgroundModel(getStoredBackgroundModel() || DEFAULT_BACKGROUND_MODEL_ID);
       setSafetyLevel(getStoredSafetyLevel());
@@ -373,7 +414,8 @@ export const ApiKeyModal: React.FC<{
   }, [isOpen, currentKey, currentModel]);
 
   const handleSave = () => {
-    const primaryKey = keyInput.trim();
+    const primaryKey = cleanApiKey(keyInput);
+    const prepaidClean = cleanApiKey(prepaidKeyInput);
     let updatedList = [...apiKeysList];
     if (primaryKey && !updatedList.includes(primaryKey)) {
       updatedList = [primaryKey, ...updatedList];
@@ -381,9 +423,15 @@ export const ApiKeyModal: React.FC<{
       // Si el usuario borró conscientemente el campo de texto
       updatedList = [];
     }
+    // Mantener la clave prepago estrictamente separada del pool gratuito
+    if (prepaidClean) {
+      updatedList = updatedList.filter(k => k !== prepaidClean);
+    }
     setStoredApiKeys(updatedList);
     setStoredKeyRotationMode(keyRotationMode);
-    onSaveKey(primaryKey);
+    setStoredPrepaidApiKey(prepaidClean);
+    setStoredPrepaidKeyMode(prepaidKeyMode);
+    onSaveKey(updatedList[0] || '');
     onSaveModel(selectedModel);
     setStoredBackgroundModel(selectedBackgroundModel);
     setStoredSafetyLevel(safetyLevel);
@@ -1028,6 +1076,234 @@ export const ApiKeyModal: React.FC<{
                     </button>
                   </div>
                 </div>
+              </div>
+
+              {/* Clave API Prepago / De Pago (aparte del pool gratuito) */}
+              <div className="rounded-lg border border-amber-700/40 dark:border-amber-500/40 bg-[color-mix(in_srgb,var(--surface)_88%,rgba(189,131,57,0.08))] p-3.5 space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <label
+                    htmlFor="prepaid-api-key-input"
+                    className="font-cinzel font-bold text-xs text-amber-800 dark:text-amber-300 flex items-center gap-1.5"
+                  >
+                    <Wallet className="w-3.5 h-3.5 shrink-0" />
+                    Clave API Prepago / De Pago (aparte del pool gratuito)
+                  </label>
+                  {prepaidKeyInput.trim() && (
+                    <span
+                      className={`text-[10px] font-cinzel font-bold px-2 py-0.5 rounded border ${
+                        prepaidKeyMode === 'off'
+                          ? 'border-[var(--user-border)] text-[var(--text-secondary)] bg-[var(--surface)]'
+                          : 'border-amber-700/40 dark:border-amber-500/40 text-amber-800 dark:text-amber-200 bg-amber-500/15'
+                      }`}
+                    >
+                      {prepaidKeyMode === 'off'
+                        ? 'En pausa'
+                        : prepaidKeyMode === 'fallback_only'
+                        ? 'Solo respaldo'
+                        : prepaidKeyMode === 'narrative_only'
+                        ? 'Solo narrar'
+                        : 'Principal'}
+                    </span>
+                  )}
+                </div>
+
+                <p className="text-[11px] text-[var(--text-secondary)] m-0 leading-relaxed">
+                  Guarda aquí tu clave con saldo prepago <strong>separada</strong> de las gratuitas para probar si te compensa el gasto sin que la rotación del pool queme tu crédito.
+                </p>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1">
+                    <input
+                      id="prepaid-api-key-input"
+                      type={showPrepaidKey ? 'text' : 'password'}
+                      placeholder="AIzaSy... (clave de proyecto con facturación / prepago)"
+                      value={prepaidKeyInput}
+                      onChange={e => {
+                        setPrepaidKeyInput(e.target.value);
+                        setPrepaidDiagnostic(null);
+                      }}
+                      className="w-full bg-[var(--surface)] border border-[var(--user-border)] p-2.5 pr-24 rounded font-mono text-xs sm:text-sm outline-none focus:border-amber-700 dark:focus:border-amber-400 shadow-inner"
+                    />
+                    <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                      {prepaidKeyInput && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPrepaidKeyInput('');
+                            setPrepaidDiagnostic(null);
+                          }}
+                          className="text-[11px] font-mono text-stone-400 hover:text-red-500 cursor-pointer px-1.5 py-0.5 rounded bg-black/5"
+                          title="Quitar clave prepago"
+                        >
+                          Borrar
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowPrepaidKey(v => !v)}
+                        className="text-[11px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer px-1.5 py-0.5 rounded bg-black/5"
+                        title={showPrepaidKey ? 'Ocultar clave prepago' : 'Mostrar clave prepago'}
+                      >
+                        {showPrepaidKey ? 'Ocultar' : 'Ver'}
+                      </button>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleTestPrepaidKey}
+                    disabled={!prepaidKeyInput.trim() || isTestingPrepaidKey}
+                    className="px-3 py-2 rounded border border-amber-700/45 dark:border-amber-500/45 bg-[var(--surface)] hover:bg-amber-500/10 text-amber-800 dark:text-amber-300 font-cinzel font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 shrink-0 transition-colors"
+                    title="Comprobar validez de la clave prepago"
+                  >
+                    {isTestingPrepaidKey ? (
+                      <Loader className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Activity className="w-3.5 h-3.5" />
+                    )}
+                    {isTestingPrepaidKey ? 'Probando…' : 'Probar'}
+                  </button>
+                </div>
+
+                {prepaidDiagnostic && (
+                  <div
+                    className={`text-xs px-2.5 py-1.5 rounded border flex items-center gap-2 ${
+                      prepaidDiagnostic.status === 'valid'
+                        ? 'border-emerald-400/50 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200'
+                        : 'border-red-400/50 bg-red-50/70 dark:bg-red-950/40 text-red-800 dark:text-red-200'
+                    }`}
+                  >
+                    {prepaidDiagnostic.status === 'valid' ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <XCircle className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>
+                      {prepaidDiagnostic.status === 'valid'
+                        ? 'Clave prepago válida y lista para narrar.'
+                        : prepaidDiagnostic.message || 'No se pudo validar la clave prepago.'}
+                    </span>
+                  </div>
+                )}
+
+                {/* Modos de uso de la clave prepago */}
+                <div className="space-y-1.5 pt-1">
+                  <div className="font-cinzel font-bold text-[11px] text-[var(--text-primary)]">
+                    Cuándo usar la clave prepago:
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        {
+                          id: 'fallback_only',
+                          title: 'Solo de respaldo',
+                          desc: 'Agota primero tus claves gratuitas; solo usa saldo si todas dan 429.'
+                        },
+                        {
+                          id: 'narrative_only',
+                          title: 'Solo para narrar',
+                          desc: 'Paga solo tus turnos de historia; las tareas de fondo siguen gratis.'
+                        },
+                        {
+                          id: 'always_primary',
+                          title: 'Siempre principal',
+                          desc: 'Usa el saldo prepago para todo, con las gratuitas de respaldo.'
+                        },
+                        {
+                          id: 'off',
+                          title: 'Desactivada',
+                          desc: 'Guardada aparte sin gastar saldo hasta que la actives.'
+                        }
+                      ] as const
+                    ).map(opt => {
+                      const active = prepaidKeyMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setPrepaidKeyMode(opt.id)}
+                          aria-pressed={active}
+                          className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
+                            active
+                              ? 'border-amber-700 dark:border-amber-400 bg-amber-500/12 ring-1 ring-amber-700/35 dark:ring-amber-400/35'
+                              : 'border-[var(--glass-border)] bg-[var(--surface)] hover:border-amber-700/40'
+                          }`}
+                        >
+                          <div className="font-cinzel font-bold text-[11px] text-[var(--text-primary)] flex items-center justify-between gap-1">
+                            <span>{opt.title}</span>
+                            {active && <Check className="w-3 h-3 text-amber-700 dark:text-amber-400 shrink-0" />}
+                          </div>
+                          <p className="text-[10px] text-[var(--text-secondary)] mt-0.5 leading-snug m-0">
+                            {opt.desc}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Medidor orientativo de gasto prepago */}
+                {(prepaidKeyInput.trim() || usoPrepago.llamadas > 0) && (
+                  <div className="pt-2 border-t border-amber-700/20 dark:border-amber-500/20 flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="font-cinzel font-bold text-[11px] text-amber-800 dark:text-amber-300">
+                        Consumo registrado en clave prepago
+                      </span>
+                      {usoPrepago.llamadas > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            borrarUsoPrepago();
+                            setUsoPrepago(leerUsoPrepago());
+                          }}
+                          className="text-[10px] font-cinzel text-[var(--text-secondary)] hover:text-[var(--accent)] flex items-center gap-1 cursor-pointer"
+                          title="Poner el contador de gasto prepago a cero"
+                        >
+                          <RotateCcw className="w-3 h-3" /> Reiniciar medidor
+                        </button>
+                      )}
+                    </div>
+                    {usoPrepago.llamadas === 0 ? (
+                      <p className="text-[11px] text-[var(--text-secondary)] m-0">
+                        Aún no se ha consumido ningún turno con la clave prepago. Aquí verás las llamadas, tokens y el coste estimado en USD en cuanto la uses.
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-3 gap-2 text-center bg-[var(--surface)] border border-[var(--glass-border)] rounded-lg p-2">
+                        <div>
+                          <div className="text-[10px] text-[var(--text-secondary)]">Llamadas</div>
+                          <div className="font-cinzel font-bold text-xs text-[var(--text-primary)]">
+                            {usoPrepago.llamadas}
+                          </div>
+                          <div className="text-[9px] text-[var(--text-secondary)]">
+                            {usoPrepago.llamadasNarracion} narr. · {usoPrepago.llamadasFondo} fondo
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-[var(--text-secondary)]">Tokens</div>
+                          <div className="font-cinzel font-bold text-xs text-[var(--text-primary)]">
+                            {Math.round((usoPrepago.entrada + usoPrepago.salida) / 1000).toLocaleString('es-ES')}k
+                          </div>
+                          <div className="text-[9px] text-[var(--text-secondary)]">
+                            {usoPrepago.entrada > 0
+                              ? `${Math.round((usoPrepago.cacheados / usoPrepago.entrada) * 100)}% caché`
+                              : '0% caché'}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-[var(--text-secondary)]">Coste est.</div>
+                          <div className="font-cinzel font-bold text-xs text-amber-800 dark:text-amber-300">
+                            ${usoPrepago.costeEstimadoUsd.toFixed(4)}
+                          </div>
+                          <div className="text-[9px] text-[var(--text-secondary)]">
+                            ~${(usoPrepago.costeEstimadoUsd / Math.max(1, usoPrepago.llamadas)).toFixed(4)}/llamada
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                    <p className="text-[10px] text-[var(--text-secondary)] m-0 opacity-80">
+                      Estimación orientativa según tarifas estándar de Gemini API; el cargo real figura en tu cuenta de Google Cloud Billing.
+                    </p>
+                  </div>
+                )}
               </div>
 
               {/* Pool de Claves de Respaldo / Rotación */}

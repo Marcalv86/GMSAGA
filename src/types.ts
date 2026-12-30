@@ -1373,6 +1373,22 @@ export const CATEGORIAS_DE_CONSULTA_POR_DEFECTO = ['compendio', 'cantera', 'lore
 export const UMBRAL_DE_CONSULTA_POR_DEFECTO = 15000;
 
 /**
+ * Detecta archivos de instrucciones, reglas de mesa, campaña base o manual del GM
+ * subidos como archivo al proyecto (p. ej. "00 - Instrucciones GENÉRICAS",
+ * "00b - Campaña", "PEGAR_EN_LAS_INSTRUCCIONES_DEL_PROYECTO", "2_Manual_del_GM").
+ * Deben viajar enteros y con prioridad alta salvo que la jugadora los marque
+ * manualmente «De consulta» o sean compendios desmesurados (>45.000 car.).
+ */
+export const esArchivoDeInstrucciones = (f: { name?: string; category?: string }): boolean => {
+  const nombre = (f.name || '').toLowerCase();
+  if (!nombre) return false;
+  return (
+    /(?:^|[\s_-])(?:00b?|0?0)\s*[-_.]/.test(nombre) ||
+    /(?:^|[\s_.-])(?:instrucciones|directivas|manual[\s_-]*del[\s_-]*gm|reglas[\s_-]*de[\s_-]*mesa)(?:$|[\s_.-])/i.test(nombre)
+  );
+};
+
+/**
  * ¿Este archivo debería ir de consulta si nadie ha dicho otra cosa?
  * Los compendios y documentos extensos (>15.000 caracteres) van «De consulta»
  * por defecto para rescatarse por disparadores en cada turno y mantener el
@@ -1385,6 +1401,10 @@ export const vaDeConsultaPorDefecto = (f: { isImage?: boolean; isAudio?: boolean
     return false;
   }
   const len = f.content?.length ?? f.length ?? 0;
+  // Los documentos de instrucciones o reglas base del proyecto viajan enteros salvo que sean enormes (>45k car.)
+  if (esArchivoDeInstrucciones(f)) {
+    return len > 45000;
+  }
   // Las fichas del protagonista y compañeros viajan enteras salvo que sean desmesuradas (>35k car.)
   if (f.category === 'sheet_pj' || f.category === 'sheet_companion') {
     return len > 35000;

@@ -272,3 +272,134 @@ export function resumirUso(registro: RegistroDeUso = leerUso()): ResumenUso[] {
     }))
     .sort((a, b) => b.turnos - a.turnos);
 }
+
+// ---------------------------------------------------------------- medidor clave prepago
+
+const CLAVE_PREPAGO_USO = 'gmstudio_uso_prepago';
+
+export interface UsoPrepago {
+  llamadas: number;
+  llamadasNarracion: number;
+  llamadasFondo: number;
+  entrada: number;
+  cacheados: number;
+  salida: number;
+  costeEstimadoUsd: number;
+  desdeEl: number;
+}
+
+function crearUsoPrepagoVacio(): UsoPrepago {
+  return {
+    llamadas: 0,
+    llamadasNarracion: 0,
+    llamadasFondo: 0,
+    entrada: 0,
+    cacheados: 0,
+    salida: 0,
+    costeEstimadoUsd: 0,
+    desdeEl: Date.now(),
+  };
+}
+
+/**
+ * Tarifas orientativas por millón de tokens (USD) para los modelos Gemini en
+ * modalidad de pago por uso. Sirven para saber si compensa el saldo; el cargo
+ * oficial siempre está en Google Cloud Billing.
+ */
+export function estimarCosteUsdPrepago(
+  modelo: string,
+  entrada: number,
+  cacheados: number,
+  salida: number
+): number {
+  const m = (modelo || '').toLowerCase();
+  let precioEntrada = 0.3; // Flash estándar por defecto ($ / 1M tokens)
+  let precioSalida = 2.5;
+
+  if (m.includes('flash-lite') || m.includes('lite')) {
+    precioEntrada = 0.1;
+    precioSalida = 0.4;
+  } else if (m.includes('pro')) {
+    precioEntrada = 1.5;
+    precioSalida = 10.0;
+  } else if (m.includes('flash')) {
+    precioEntrada = 0.3;
+    precioSalida = 2.5;
+  }
+
+  const entradaTotal = Math.max(0, entrada);
+  const entradaCache = Math.min(entradaTotal, Math.max(0, cacheados));
+  const entradaNormal = Math.max(0, entradaTotal - entradaCache);
+  const salidaTotal = Math.max(0, salida);
+
+  // La caché implícita de Google cobra aprox. un 25 % de la entrada normal
+  const coste =
+    (entradaNormal / 1_000_000) * precioEntrada +
+    (entradaCache / 1_000_000) * (precioEntrada * 0.25) +
+    (salidaTotal / 1_000_000) * precioSalida;
+
+  return Math.max(0, coste);
+}
+
+export function leerUsoPrepago(): UsoPrepago {
+  try {
+    const raw = localStorage.getItem(CLAVE_PREPAGO_USO);
+    if (!raw) return crearUsoPrepagoVacio();
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return crearUsoPrepagoVacio();
+    return {
+      llamadas: Number(parsed.llamadas) || 0,
+      llamadasNarracion: Number(parsed.llamadasNarracion) || 0,
+      llamadasFondo: Number(parsed.llamadasFondo) || 0,
+      entrada: Number(parsed.entrada) || 0,
+      cacheados: Number(parsed.cacheados) || 0,
+      salida: Number(parsed.salida) || 0,
+      costeEstimadoUsd: Number(parsed.costeEstimadoUsd) || 0,
+      desdeEl: Number(parsed.desdeEl) || Date.now(),
+    };
+  } catch {
+    return crearUsoPrepagoVacio();
+  }
+}
+
+export function registrarUsoPrepago(
+  modelo: string,
+  datos: {
+    entrada?: number;
+    cacheados?: number;
+    salida?: number;
+    esTareaDeFondo?: boolean;
+  }
+): void {
+  try {
+    const actual = leerUsoPrepago();
+    const entrada = Math.max(0, Math.round(datos.entrada || 0));
+    const cacheados = Math.max(0, Math.round(datos.cacheados || 0));
+    const salida = Math.max(0, Math.round(datos.salida || 0));
+    const coste = estimarCosteUsdPrepago(modelo, entrada, cacheados, salida);
+
+    const actualizado: UsoPrepago = {
+      llamadas: actual.llamadas + 1,
+      llamadasNarracion: actual.llamadasNarracion + (datos.esTareaDeFondo ? 0 : 1),
+      llamadasFondo: actual.llamadasFondo + (datos.esTareaDeFondo ? 1 : 0),
+      entrada: actual.entrada + entrada,
+      cacheados: actual.cacheados + cacheados,
+      salida: actual.salida + salida,
+      costeEstimadoUsd: actual.costeEstimadoUsd + coste,
+      desdeEl: actual.llamadas === 0 ? Date.now() : actual.desdeEl,
+    };
+
+    localStorage.setItem(CLAVE_PREPAGO_USO, JSON.stringify(actualizado));
+  } catch {
+    // Sin sitio en localStorage: el medidor no debe interrumpir el turno.
+  }
+}
+
+export function borrarUsoPrepago(): void {
+  try {
+    localStorage.removeItem(CLAVE_PREPAGO_USO);
+  } catch {
+    /* nada que hacer */
+  }
+}
+

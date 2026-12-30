@@ -16,6 +16,7 @@ import {
   Message,
   viajaSiemprePorCategoria,
   vaDeConsultaPorDefecto,
+  esArchivoDeInstrucciones,
   interesPorLaProtagonista
 } from '../types';
 import type { Aprendizaje, CambioDeInventario, CartaPreparada, Faccion, InventoryItem, MovimientoOculto, PlayerAttributes, PlayerCurrencies, RelojOculto } from '../types';
@@ -27,7 +28,8 @@ import {
   apuntarPeticion,
   cupoDiarioAgotado,
   marcarCupoDiarioAgotado,
-  registrarUso
+  registrarUso,
+  registrarUsoPrepago
 } from './usageStats';
 export { cupoDiarioAgotado };
 import {
@@ -987,6 +989,71 @@ export function setStoredKeyRotationMode(mode: KeyRotationMode): void {
   localStorage.setItem('gemini_key_rotation_mode', mode);
 }
 
+/**
+ * Clave API prepago / de pago por uso, guardada APARTE del pool gratuito.
+ *
+ * Permite probar si compensa el saldo de API sin mezclar la clave de pago con
+ * la rotación ciega de claves gratuitas ni quemar crédito en tareas de fondo
+ * sin querer.
+ */
+export type PrepaidKeyMode = 'off' | 'fallback_only' | 'narrative_only' | 'always_primary';
+
+const PREPAID_KEY_STORAGE = 'gemini_prepaid_api_key';
+const PREPAID_MODE_STORAGE = 'gemini_prepaid_key_mode';
+
+export function getStoredPrepaidApiKey(): string {
+  try {
+    const raw = localStorage.getItem(PREPAID_KEY_STORAGE);
+    return raw ? cleanApiKey(raw) : '';
+  } catch {
+    return '';
+  }
+}
+
+export function setStoredPrepaidApiKey(key: string): void {
+  const clean = cleanApiKey(key);
+  try {
+    if (clean) {
+      localStorage.setItem(PREPAID_KEY_STORAGE, clean);
+    } else {
+      localStorage.removeItem(PREPAID_KEY_STORAGE);
+    }
+  } catch {
+    /* sin espacio en localStorage */
+  }
+}
+
+export function getStoredPrepaidKeyMode(): PrepaidKeyMode {
+  try {
+    const raw = localStorage.getItem(PREPAID_MODE_STORAGE);
+    if (
+      raw === 'off' ||
+      raw === 'fallback_only' ||
+      raw === 'narrative_only' ||
+      raw === 'always_primary'
+    ) {
+      return raw;
+    }
+  } catch {
+    /* fallback */
+  }
+  return 'fallback_only';
+}
+
+export function setStoredPrepaidKeyMode(mode: PrepaidKeyMode): void {
+  try {
+    localStorage.setItem(PREPAID_MODE_STORAGE, mode);
+  } catch {
+    /* sin espacio en localStorage */
+  }
+}
+
+export function isPrepaidApiKey(key?: string | null): boolean {
+  if (!key) return false;
+  const prepaid = getStoredPrepaidApiKey();
+  return Boolean(prepaid && cleanApiKey(key) === prepaid);
+}
+
 // Mapa en memoria para enfriamiento temporal de claves cuando devuelven 429 (Resource Exhausted)
 const keyCooldownMap = new Map<string, number>();
 
@@ -1334,44 +1401,60 @@ export function getRotatedApiKeys(opciones?: {
   activeOriginalIndex: number;
   totalKeys: number;
 } {
-  const allKeys = getStoredApiKeys();
+  const prepaidKey = getStoredPrepaidApiKey();
+  const prepaidMode = getStoredPrepaidKeyMode();
+  const prepaidActiva = Boolean(prepaidKey && prepaidMode !== 'off');
+
+  // El pool gratuito excluye la clave prepago si alguien la pegó también por error en el pool.
+  const freeRaw = getStoredApiKeys();
+  const allKeys = prepaidKey ? freeRaw.filter(k => k !== prepaidKey) : freeRaw;
+
+  const combinarConPrepago = (
+    freeRotated: string[],
+    activeIdx: number
+  ): { keys: string[]; activeOriginalIndex: number; totalKeys: number } => {
+    if (!prepaidActiva) {
+      return {
+        keys: freeRotated,
+        activeOriginalIndex: activeIdx,
+        totalKeys: freeRotated.length
+      };
+    }
+
+    let ordered: string[];
+    if (prepaidMode === 'always_primary') {
+      ordered = [prepaidKey, ...freeRotated];
+    } else if (prepaidMode === 'narrative_only') {
+      if (opciones?.esTareaDeFondo) {
+        // Las tareas de fondo NO tocan el saldo prepago mientras exista al menos una clave gratuita.
+        ordered = freeRotated.length > 0 ? freeRotated : [prepaidKey];
+      } else {
+        ordered = [prepaidKey, ...freeRotated];
+      }
+    } else {
+      // 'fallback_only': primero TODAS las claves gratuitas; la prepago solo entra si fallan todas.
+      ordered = [...freeRotated, prepaidKey];
+    }
+
+    return {
+      keys: ordered,
+      activeOriginalIndex: ordered[0] === prepaidKey ? 0 : activeIdx,
+      totalKeys: ordered.length
+    };
+  };
+
   if (allKeys.length === 0) {
-    return { keys: [], activeOriginalIndex: 0, totalKeys: 0 };
+    return combinarConPrepago([], 0);
   }
 
   const mode = getStoredKeyRotationMode();
 
   if (mode === 'failover_only' || allKeys.length === 1) {
-    return {
-      keys: allKeys,
-      activeOriginalIndex: 0,
-      totalKeys: allKeys.length
-    };
+    return combinarConPrepago(allKeys, 0);
   }
 
   /*
    * MODO INTELIGENTE: quedarse quieto mientras se pueda, moverse antes de chocar.
-   *
-   * Los otros dos modos son ciegos y cada uno falla por un lado. El round-robin
-   * rota pase lo que pase, así que te puede entregar justo la clave que acaba
-   * de tragarse un turno de doscientas mil fichas mientras otras cuatro están
-   * en blanco. Y el failover solo se entera de que una clave está saturada
-   * DESPUÉS de comerse el 429, que se paga en tiempo y en un reintento.
-   *
-   * Hay además una tensión que ninguno de los dos resuelve: el caché implícito
-   * de Google es POR PROYECTO, y cada clave es un proyecto distinto. Rotar en
-   * cada turno garantiza que ninguna caché llegue a calentarse nunca, y eso se
-   * paga en segundos de espera en cada turno.
-   *
-   * Así que este modo hace las dos cosas a la vez: se queda pegado a la clave
-   * que viene usando —para que su caché se caliente y el turno arranque
-   * antes— y solo se mueve cuando a esa clave ya no le cabe el envío dentro
-   * del minuto que corre. Cuando toca moverse, no va a la siguiente de la
-   * lista: va a la MÁS DESCARGADA, que es la que más posibilidades tiene de
-   * aceptar el turno a la primera.
-   *
-   * El dato sale del registro de llamadas, que apunta fichas y clave de cada
-   * petición, así que esto no cuesta ni una llamada de más.
    */
   if (mode === 'inteligente') {
     const modelo = opciones?.modelo || getStoredModel();
@@ -1379,26 +1462,18 @@ export function getRotatedApiKeys(opciones?: {
     const presion = presionDelMinuto(modelo, allKeys.length);
     const gastado = (i: number) => presion.porClave[i] || 0;
 
-    /*
-     * Cuánto margen se exige para considerar que una clave «tiene sitio».
-     * No basta con que le quepa un byte: si se queda al borde, el turno
-     * siguiente choca igual y se ha perdido el caché por nada.
-     */
     const margenMinimo = limite * 0.25;
     const pegajosa = allKeys[globalRoundRobinIndex % allKeys.length];
     const iPegajosa = allKeys.indexOf(pegajosa);
 
     let elegida = iPegajosa >= 0 ? iPegajosa : 0;
     if (opciones?.esTareaDeFondo && allKeys.length > 1) {
-      // Para tareas de fondo en modo inteligente: seleccionar la clave con menor carga acumulada
-      // para no consumir la cuota por minuto ni competir con la clave activa del narrador.
       let mejor = 0;
       for (let i = 1; i < allKeys.length; i++) {
         if (gastado(i) < gastado(mejor)) mejor = i;
       }
       elegida = mejor;
     } else if (iPegajosa < 0 || limite - gastado(iPegajosa) < margenMinimo) {
-      // A la que viene usándose ya no le cabe: se salta a la más libre.
       let mejor = 0;
       for (let i = 1; i < allKeys.length; i++) {
         if (gastado(i) < gastado(mejor)) mejor = i;
@@ -1410,19 +1485,13 @@ export function getRotatedApiKeys(opciones?: {
       } catch {}
     }
 
-    // Detrás de la elegida van las demás ordenadas de más libre a más cargada,
-    // para que si aun así falla, el respaldo caiga en el mejor sitio posible.
     const resto = allKeys
       .map((k, i) => ({ k, i }))
       .filter(x => x.i !== elegida)
       .sort((a, b) => gastado(a.i) - gastado(b.i))
       .map(x => x.k);
 
-    return {
-      keys: [allKeys[elegida], ...resto],
-      activeOriginalIndex: elegida,
-      totalKeys: allKeys.length
-    };
+    return combinarConPrepago([allKeys[elegida], ...resto], elegida);
   }
 
   // Round-robin activo: avanzar índice circular
@@ -1432,44 +1501,46 @@ export function getRotatedApiKeys(opciones?: {
     localStorage.setItem('gemini_rr_index', globalRoundRobinIndex.toString());
   } catch {}
 
-  // Construir lista circular empezando por startIdx
   const rotated: { key: string; origIdx: number }[] = [];
   for (let i = 0; i < allKeys.length; i++) {
     const idx = (startIdx + i) % allKeys.length;
     rotated.push({ key: allKeys[idx], origIdx: idx });
   }
 
-  // Priorizar claves sanas y dejar en cola las que estén en cooldown temporal por 429
   rotated.sort((a, b) => {
     const aCool = isKeyInCooldown(a.key) ? 1 : 0;
     const bCool = isKeyInCooldown(b.key) ? 1 : 0;
     return aCool - bCool;
   });
 
-  return {
-    keys: rotated.map(r => r.key),
-    activeOriginalIndex: rotated[0].origIdx,
-    totalKeys: allKeys.length
-  };
+  return combinarConPrepago(
+    rotated.map(r => r.key),
+    rotated[0].origIdx
+  );
 }
 
 /**
  * Las claves tal cual, SIN mover el turno de la rotación.
- *
- * Contar tokens o preguntar qué modelos admite una clave son consultas de
- * mirón: no gastan cuota de generación y no deberían decidir con qué clave se
- * narra el turno siguiente. Antes usaban `getRotatedApiKeys`, que avanza el
- * índice circular y lo guarda, así que abrir el contador de contexto desbarataba
- * el reparto de carga entre claves.
  */
 export function peekApiKeys(): string[] {
-  const todas = getStoredApiKeys();
-  return clavesDisponibles(todas);
+  const prepaidKey = getStoredPrepaidApiKey();
+  const prepaidMode = getStoredPrepaidKeyMode();
+  const prepaidActiva = Boolean(prepaidKey && prepaidMode !== 'off');
+  const todas = getStoredApiKeys().filter(k => !prepaidKey || k !== prepaidKey);
+  const combinadas = !prepaidActiva
+    ? todas
+    : prepaidMode === 'always_primary' || prepaidMode === 'narrative_only'
+    ? [prepaidKey, ...todas]
+    : [...todas, prepaidKey];
+  return clavesDisponibles(combinadas);
 }
 
 export function getStoredApiKey(): string {
   const keys = getStoredApiKeys();
-  return keys[0] || '';
+  if (keys[0]) return keys[0];
+  const prepaid = getStoredPrepaidApiKey();
+  if (prepaid && getStoredPrepaidKeyMode() !== 'off') return prepaid;
+  return '';
 }
 
 export function setStoredApiKey(key: string): void {
@@ -1484,7 +1555,8 @@ export function setStoredApiKey(key: string): void {
 }
 
 export function hasConfiguredApiKey(): boolean {
-  return getStoredApiKeys().length > 0;
+  if (getStoredApiKeys().length > 0) return true;
+  return Boolean(getStoredPrepaidApiKey() && getStoredPrepaidKeyMode() !== 'off');
 }
 
 export function getAIClient(apiKey?: string): GoogleGenAI {
@@ -3426,10 +3498,21 @@ ${allPreviousHistory}`
   let gastoSiemprePresentes = 0;
   const textosSiemprePresentes: string[] = [];
 
-  // Priorizar oráculos, rosters, índices y documentos compactos
+  // Priorizar instrucciones/reglas del proyecto (respetando orden numérico 00, 00b, 01, 02...),
+  // después oráculos/rosters/índices, y por último documentos compactos.
   const ordenadosSiempre = [...siemprePresentes].sort((a, b) => {
-    const prio = (f: ProjectFile) => (viajaSiemprePorCategoria(f.category) ? 0 : f.length || 0);
-    return prio(a) - prio(b);
+    const bucket = (f: ProjectFile) => {
+      if (esArchivoDeInstrucciones(f)) return 0;
+      if (viajaSiemprePorCategoria(f.category)) return 1;
+      return 2;
+    };
+    const ba = bucket(a);
+    const bb = bucket(b);
+    if (ba !== bb) return ba - bb;
+    if (ba === 0) {
+      return (a.name || '').localeCompare(b.name || '', 'es', { numeric: true, sensitivity: 'base' });
+    }
+    return (a.length || 0) - (b.length || 0);
   });
 
   for (const f of ordenadosSiempre) {
@@ -3437,10 +3520,11 @@ ${allPreviousHistory}`
     if (f.analysis && f.analysis.trim().length > 0) {
       texto += `\n[Notas / Análisis adjunto de ${f.name}]:\n${f.analysis.trim()}`;
     }
+    const esPrioritario = esArchivoDeInstrucciones(f) || viajaSiemprePorCategoria(f.category);
     if (
       gastoSiemprePresentes + texto.length > MAX_CARACTERES_SIEMPRE_PRESENTES &&
       textosSiemprePresentes.length >= 1 &&
-      !viajaSiemprePorCategoria(f.category)
+      !esPrioritario
     ) {
       const restante = MAX_CARACTERES_SIEMPRE_PRESENTES - gastoSiemprePresentes;
       if (restante > 500) {
@@ -4718,6 +4802,14 @@ export async function generateStoryTurnStream({
           // La petición se apunta aunque Google no haya devuelto datos de uso:
           // el cupo diario se gasta igual, y es el cupo lo que se está contando.
           apuntarPeticion(currentModel, currentApiKey || undefined);
+          if (isPrepaidApiKey(currentApiKey)) {
+            registrarUsoPrepago(currentModel, {
+              entrada: uso?.promptTokenCount,
+              cacheados: uso?.cachedContentTokenCount,
+              salida: uso?.candidatesTokenCount ?? uso?.responseTokenCount,
+              esTareaDeFondo: false
+            });
+          }
 
           if (uso) {
             const huboBusqueda =
@@ -5496,6 +5588,14 @@ export async function generateContentWithFailover({
           // se le va sin que nadie la vea: si el cupo se cuenta solo al narrar,
           // la cuenta miente justo en la parte invisible.
           apuntarPeticion(model, currentKey || undefined);
+          if (isPrepaidApiKey(currentKey)) {
+            registrarUsoPrepago(model, {
+              entrada: res?.usageMetadata?.promptTokenCount,
+              cacheados: res?.usageMetadata?.cachedContentTokenCount,
+              salida: res?.usageMetadata?.candidatesTokenCount ?? res?.usageMetadata?.responseTokenCount,
+              esTareaDeFondo: true
+            });
+          }
           cerrarLlamada(idLlamada, {
             estado: 'ok',
             fichasEntrada: res?.usageMetadata?.promptTokenCount,

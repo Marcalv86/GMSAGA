@@ -404,4 +404,229 @@ test('extractEditorialMeta extracts [OOC: ...] and Pendiente lines while preserv
   assert.equal(res.cleanedText, 'La claridad gris y delgada del amanecer se cuela por las rendijas.');
 });
 
+test('esArchivoDeInstrucciones keeps uploaded instruction and campaign-rule files always present by default', async () => {
+  const { esArchivoDeInstrucciones, vaDeConsultaPorDefecto } = await import('../types');
+
+  const instruc = { name: '00 - Instrucciones GENÉRICAS.txt', category: 'document', length: 28000 };
+  const campana = { name: '00b - Campaña.md', category: 'document', length: 22000 };
+  const pegar = { name: 'PEGAR_EN_LAS_INSTRUCCIONES_DEL_PROYECTO.txt', category: 'document', length: 2000 };
+  const manual = { name: '2_Manual_del_GM.md', category: 'document', length: 32000 };
+  const lore = { name: 'Notas de Ambientación.md', category: 'lore', length: 30000 };
+
+  assert.equal(esArchivoDeInstrucciones(instruc), true);
+  assert.equal(esArchivoDeInstrucciones(campana), true);
+  assert.equal(esArchivoDeInstrucciones(pegar), true);
+  assert.equal(esArchivoDeInstrucciones(manual), true);
+  assert.equal(esArchivoDeInstrucciones(lore), false);
+
+  assert.equal(vaDeConsultaPorDefecto(instruc), false);
+  assert.equal(vaDeConsultaPorDefecto(campana), false);
+  assert.equal(vaDeConsultaPorDefecto(pegar), false);
+  assert.equal(vaDeConsultaPorDefecto(manual), false);
+  assert.equal(vaDeConsultaPorDefecto(lore), true);
+});
+
+test('Story Cubes roller, formatter, manual parser, and roll petition parser work end-to-end', async () => {
+  const { rollStoryCubes, formatStoryCubesResult, parseManualStoryCubes } = await import('./storyCubes');
+  const { parseRollRequests, stripRollRequests } = await import('./rollRequests');
+
+  const drawn = rollStoryCubes(3);
+  assert.equal(drawn.length, 3);
+  assert.equal(new Set(drawn.map(d => d.id)).size, 3);
+
+  const formatted = formatStoryCubesResult(drawn, 'qué esconde el capitán');
+  assert.match(formatted, /^\[Story Cubes \(3\) — qué esconde el capitán: .+ · .+ · .+\]$/);
+
+  const manual = parseManualStoryCubes('llave, cuervo, puente');
+  assert.deepEqual(manual, ['Llave', 'Cuervo', 'Puente']);
+  assert.equal(formatStoryCubesResult(manual), '[Story Cubes (3): Llave · Cuervo · Puente]');
+
+  const sample =
+    'El cofre cede con un chasquido metálico.\n\n' +
+    '🎲 2 Story Cubes — qué hay dentro del cofre';
+  const reqs = parseRollRequests(sample);
+  assert.equal(reqs.length, 1);
+  assert.equal(reqs[0].kind, 'story_cubes');
+  assert.equal(reqs[0].cubeCount, 2);
+  assert.equal(reqs[0].skill, 'qué hay dentro del cofre');
+  assert.equal(stripRollRequests(sample), 'El cofre cede con un chasquido metálico.');
+
+  const samplePlainLine = 'Algo se mueve en los muelles.\n\nTira 3 Story Cubes para saber qué pasa mientras tanto.';
+  const reqs2 = parseRollRequests(samplePlainLine);
+  assert.equal(reqs2.length, 1);
+  assert.equal(reqs2[0].kind, 'story_cubes');
+  assert.equal(reqs2[0].cubeCount, 3);
+  assert.equal(stripRollRequests(samplePlainLine), 'Algo se mueve en los muelles.');
+
+  // Already-rolled Story Cubes results must NOT be stripped as petitions
+  const alreadyRolled = '[Story Cubes (3): Llave · Cuervo · Puente]';
+  assert.equal(parseRollRequests(alreadyRolled).length, 0);
+  assert.equal(stripRollRequests(alreadyRolled), alreadyRolled);
+});
+
+test('separate prepaid API key routes cleanly in all 4 modes and tracks estimated spend', async () => {
+  const {
+    setStoredApiKeys,
+    setStoredKeyRotationMode,
+    setStoredPrepaidApiKey,
+    setStoredPrepaidKeyMode,
+    getStoredPrepaidApiKey,
+    getStoredPrepaidKeyMode,
+    isPrepaidApiKey,
+    getRotatedApiKeys,
+    hasConfiguredApiKey,
+    peekApiKeys
+  } = await import('./geminiHelper');
+  const {
+    leerUsoPrepago,
+    registrarUsoPrepago,
+    borrarUsoPrepago,
+    estimarCosteUsdPrepago
+  } = await import('./usageStats');
+
+  store.clear();
+  const free1 = 'AIzaSyFreeKeyOne11111111111111111111111';
+  const free2 = 'AIzaSyFreeKeyTwo22222222222222222222222';
+  const prepaid = 'AIzaSyPrepaidKey99999999999999999999999';
+
+  setStoredApiKeys([free1, free2]);
+  setStoredKeyRotationMode('failover_only');
+  setStoredPrepaidApiKey(prepaid);
+  assert.equal(getStoredPrepaidApiKey(), prepaid);
+  assert.equal(isPrepaidApiKey(prepaid), true);
+  assert.equal(isPrepaidApiKey(free1), false);
+
+  // Default mode: fallback_only -> free keys first, prepaid strictly last
+  assert.equal(getStoredPrepaidKeyMode(), 'fallback_only');
+  assert.deepEqual(getRotatedApiKeys().keys, [free1, free2, prepaid]);
+
+  // narrative_only -> prepaid first for story turns, NEVER touched for background when free keys exist
+  setStoredPrepaidKeyMode('narrative_only');
+  assert.deepEqual(getRotatedApiKeys({ esTareaDeFondo: false }).keys, [prepaid, free1, free2]);
+  assert.deepEqual(getRotatedApiKeys({ esTareaDeFondo: true }).keys, [free1, free2]);
+  assert.equal(peekApiKeys()[0], prepaid);
+
+  // always_primary -> prepaid first for both story and background
+  setStoredPrepaidKeyMode('always_primary');
+  assert.deepEqual(getRotatedApiKeys({ esTareaDeFondo: false }).keys, [prepaid, free1, free2]);
+  assert.deepEqual(getRotatedApiKeys({ esTareaDeFondo: true }).keys, [prepaid, free1, free2]);
+
+  // off -> prepaid excluded completely
+  setStoredPrepaidKeyMode('off');
+  assert.deepEqual(getRotatedApiKeys({ esTareaDeFondo: false }).keys, [free1, free2]);
+  assert.equal(peekApiKeys().includes(prepaid), false);
+
+  // Only prepaid key configured (no free keys)
+  setStoredApiKeys([]);
+  assert.equal(hasConfiguredApiKey(), false); // mode is 'off'
+  setStoredPrepaidKeyMode('narrative_only');
+  assert.equal(hasConfiguredApiKey(), true);
+  assert.deepEqual(getRotatedApiKeys({ esTareaDeFondo: true }).keys, [prepaid]);
+
+  // Prepaid usage & cost estimator
+  borrarUsoPrepago();
+  assert.equal(leerUsoPrepago().llamadas, 0);
+  const est = estimarCosteUsdPrepago('gemini-2.5-flash', 100_000, 60_000, 1_000);
+  assert.ok(est > 0 && est < 0.05);
+  registrarUsoPrepago('gemini-2.5-flash', {
+    entrada: 100_000,
+    cacheados: 60_000,
+    salida: 1_000,
+    esTareaDeFondo: false
+  });
+  const uso = leerUsoPrepago();
+  assert.equal(uso.llamadas, 1);
+  assert.equal(uso.llamadasNarracion, 1);
+  assert.equal(uso.llamadasFondo, 0);
+  assert.ok(uso.costeEstimadoUsd > 0);
+
+  borrarUsoPrepago();
+  assert.equal(leerUsoPrepago().llamadas, 0);
+  store.clear();
+});
+
+
+test('separate prepaid API key routes cleanly in all 4 modes and tracks estimated spend', async () => {
+  const {
+    setStoredApiKeys,
+    setStoredKeyRotationMode,
+    setStoredPrepaidApiKey,
+    setStoredPrepaidKeyMode,
+    getStoredPrepaidApiKey,
+    getStoredPrepaidKeyMode,
+    isPrepaidApiKey,
+    getRotatedApiKeys,
+    hasConfiguredApiKey,
+    peekApiKeys
+  } = await import('./geminiHelper');
+  const {
+    leerUsoPrepago,
+    registrarUsoPrepago,
+    borrarUsoPrepago,
+    estimarCosteUsdPrepago
+  } = await import('./usageStats');
+
+  store.clear();
+  const free1 = 'AIzaSyFreeKeyOne11111111111111111111111';
+  const free2 = 'AIzaSyFreeKeyTwo22222222222222222222222';
+  const prepaid = 'AIzaSyPrepaidKey99999999999999999999999';
+
+  setStoredApiKeys([free1, free2]);
+  setStoredKeyRotationMode('failover_only');
+  setStoredPrepaidApiKey(prepaid);
+  assert.equal(getStoredPrepaidApiKey(), prepaid);
+  assert.equal(isPrepaidApiKey(prepaid), true);
+  assert.equal(isPrepaidApiKey(free1), false);
+
+  // Default mode: fallback_only -> free keys first, prepaid strictly last
+  assert.equal(getStoredPrepaidKeyMode(), 'fallback_only');
+  assert.deepEqual(getRotatedApiKeys().keys, [free1, free2, prepaid]);
+
+  // narrative_only -> prepaid first for story turns, NEVER touched for background when free keys exist
+  setStoredPrepaidKeyMode('narrative_only');
+  assert.deepEqual(getRotatedApiKeys({ esTareaDeFondo: false }).keys, [prepaid, free1, free2]);
+  assert.deepEqual(getRotatedApiKeys({ esTareaDeFondo: true }).keys, [free1, free2]);
+  assert.equal(peekApiKeys()[0], prepaid);
+
+  // always_primary -> prepaid first for both story and background
+  setStoredPrepaidKeyMode('always_primary');
+  assert.deepEqual(getRotatedApiKeys({ esTareaDeFondo: false }).keys, [prepaid, free1, free2]);
+  assert.deepEqual(getRotatedApiKeys({ esTareaDeFondo: true }).keys, [prepaid, free1, free2]);
+
+  // off -> prepaid excluded completely
+  setStoredPrepaidKeyMode('off');
+  assert.deepEqual(getRotatedApiKeys({ esTareaDeFondo: false }).keys, [free1, free2]);
+  assert.equal(peekApiKeys().includes(prepaid), false);
+
+  // Only prepaid key configured (no free keys)
+  setStoredApiKeys([]);
+  assert.equal(hasConfiguredApiKey(), false); // mode is 'off'
+  setStoredPrepaidKeyMode('narrative_only');
+  assert.equal(hasConfiguredApiKey(), true);
+  assert.deepEqual(getRotatedApiKeys({ esTareaDeFondo: true }).keys, [prepaid]);
+
+  // Prepaid usage & cost estimator
+  borrarUsoPrepago();
+  assert.equal(leerUsoPrepago().llamadas, 0);
+  const est = estimarCosteUsdPrepago('gemini-2.5-flash', 100_000, 60_000, 1_000);
+  assert.ok(est > 0 && est < 0.05);
+  registrarUsoPrepago('gemini-2.5-flash', {
+    entrada: 100_000,
+    cacheados: 60_000,
+    salida: 1_000,
+    esTareaDeFondo: false
+  });
+  const uso = leerUsoPrepago();
+  assert.equal(uso.llamadas, 1);
+  assert.equal(uso.llamadasNarracion, 1);
+  assert.equal(uso.llamadasFondo, 0);
+  assert.ok(uso.costeEstimadoUsd > 0);
+
+  borrarUsoPrepago();
+  assert.equal(leerUsoPrepago().llamadas, 0);
+  store.clear();
+});
+
+
+
 

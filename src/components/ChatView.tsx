@@ -26,6 +26,12 @@ import {
 } from '../utils/oracle';
 import { formatRollResult } from '../utils/rollRequests';
 import {
+  rollStoryCubes,
+  formatStoryCubesResult,
+  parseManualStoryCubes,
+  StoryCubeFace
+} from '../utils/storyCubes';
+import {
   TOPE_TOKENS_POR_MINUTO,
   isNarrativeIncomplete,
   getStoredCoNarrativa,
@@ -37,6 +43,7 @@ import {
   Bookmark,
   BookCheck,
   BookOpen,
+  Boxes,
   ChevronDown,
   ChevronRight,
   Clapperboard,
@@ -66,7 +73,8 @@ import {
   MoreHorizontal,
   Copy,
   FileText,
-  Pin
+  Pin,
+  Upload
 } from 'lucide-react';
 interface ChatMessageItemProps {
   m: { role: 'user' | 'model'; content: string; cortadoEnSegundoPlano?: boolean };
@@ -551,6 +559,59 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
           {rollRequests.length > 0 && (
             <div className="mt-3 flex flex-col gap-2">
               {rollRequests.map((req, rIdx) => {
+                if (req.kind === 'story_cubes') {
+                  const nCubes = req.cubeCount || 3;
+                  const hasContext = req.skill && req.skill.toLowerCase() !== 'story cubes';
+                  return (
+                    <div
+                      key={`${idx}-roll-${rIdx}`}
+                      className="relative overflow-hidden rounded-lg border border-[color-mix(in_srgb,var(--bronze)_50%,transparent)] bg-[color-mix(in_srgb,var(--surface-soft)_78%,var(--bg-color))] border-l-[3px] border-l-[var(--bronze)] p-2.5 sm:p-3 shadow-xs flex flex-wrap items-center justify-between gap-2.5 font-lora"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-8 h-8 rounded-lg bg-[color-mix(in_srgb,var(--bronze)_18%,var(--surface))] text-[var(--bronze)] flex items-center justify-center shrink-0 shadow-xs border border-[color-mix(in_srgb,var(--bronze)_40%,transparent)]">
+                          <Boxes className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[9px] font-cinzel font-bold uppercase tracking-wider text-[var(--bronze)]">
+                            Inspiración narrativa · Story Cubes
+                          </div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-cinzel text-xs sm:text-sm font-bold text-[var(--text-primary)]">
+                              Tira {nCubes} {nCubes === 1 ? 'Story Cube' : 'Story Cubes'}
+                            </span>
+                            {hasContext && (
+                              <span className="text-xs italic text-[var(--text-secondary)]">
+                                — {req.skill}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {isLastMessage && !isGenerating && (
+                        <div className="ml-auto flex items-center gap-1.5 flex-wrap">
+                          <button
+                            onClick={() => handleRollRequestClick(req, false)}
+                            className="px-2.5 py-1.5 bg-[var(--surface)] hover:bg-[var(--glass)] text-[var(--text-primary)] rounded-lg font-cinzel text-xs font-bold border border-[var(--user-border)] flex items-center gap-1 transition-all cursor-pointer shadow-2xs"
+                            title={`Tira ${nCubes} Story Cubes y añádelos a tu mensaje`}
+                          >
+                            <Boxes className="w-3.5 h-3.5 text-[var(--bronze)]" />
+                            <span>Tirar {nCubes}</span>
+                          </button>
+                          <button
+                            onClick={() => handleRollRequestClick(req, true)}
+                            className="px-3 py-1.5 bg-gradient-to-r from-[var(--accent)] to-[var(--accent-hover)] hover:brightness-110 active:scale-95 text-[var(--on-accent)] rounded-lg font-cinzel text-xs font-bold shadow-xs border border-amber-200/30 flex items-center gap-1.5 transition-all cursor-pointer"
+                            title={`Tira ${nCubes} Story Cubes y envía el resultado al Narrador`}
+                          >
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>Tirar y Enviar</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
                 let dcBadgeClass = 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-300';
                 let dcDifficulty = 'Moderada';
                 if (req.dc) {
@@ -918,6 +979,7 @@ export const ChatView: React.FC<{
   isNearTokenLimit?: boolean;
   chatTokensCount?: number;
   onCreateNewChat?: () => void;
+  onImportExternalChat?: () => void;
   onArchiveChatAsFile?: () => void;
   onUnarchiveChatAsFile?: () => void;
   isArchived?: boolean;
@@ -957,6 +1019,7 @@ export const ChatView: React.FC<{
   isNearTokenLimit,
   chatTokensCount,
   onCreateNewChat,
+  onImportExternalChat,
   onArchiveChatAsFile,
   onUnarchiveChatAsFile,
   isArchived,
@@ -1008,6 +1071,10 @@ export const ChatView: React.FC<{
     tipo: 'promesa' | 'confidencia' | 'aprendizaje' | 'evolucion';
   } | null>(null);
   const [pinToast, setPinToast] = useState<string | null>(null);
+  const [storyCubesAbierto, setStoryCubesAbierto] = useState(false);
+  const [storyCubesCount, setStoryCubesCount] = useState<1 | 2 | 3>(3);
+  const [storyCubesDrawn, setStoryCubesDrawn] = useState<StoryCubeFace[]>([]);
+  const [storyCubesManual, setStoryCubesManual] = useState('');
 
   const handlePinMemory = useCallback((idx: number, content: string) => {
     let textoParaPin = '';
@@ -1277,6 +1344,24 @@ export const ChatView: React.FC<{
   };
 
   const handleRollRequestClick = (req: RollRequest, autoSend = false) => {
+    if (req.kind === 'story_cubes') {
+      const drawn = rollStoryCubes(req.cubeCount || 3);
+      const context = req.skill && req.skill.toLowerCase() !== 'story cubes' ? req.skill : undefined;
+      const resultadoTexto = formatStoryCubesResult(drawn, context);
+      if (autoSend && !isGenerating) {
+        const previo = inputText.trim();
+        const textoFinal = previo ? `${previo}\n\n${resultadoTexto}` : resultadoTexto;
+        setInputText('');
+        if (textareaRef.current) {
+          textareaRef.current.style.height = '38px';
+        }
+        onSendMessage(textoFinal);
+      } else {
+        appendToInput(resultadoTexto);
+      }
+      return;
+    }
+
     const natural = onRollRequest(req);
     showRoll(20, natural);
     const resultadoTexto = formatRollResult(req, natural);
@@ -1291,6 +1376,37 @@ export const ChatView: React.FC<{
     } else {
       appendToInput(resultadoTexto);
     }
+  };
+
+  const handleRollStoryCubes = (count: 1 | 2 | 3) => {
+    setStoryCubesCount(count);
+    setStoryCubesDrawn(rollStoryCubes(count));
+  };
+
+  const handleInsertStoryCubes = (autoSend = false) => {
+    if (storyCubesDrawn.length === 0) return;
+    const texto = formatStoryCubesResult(storyCubesDrawn);
+    setStoryCubesAbierto(false);
+    setStoryCubesDrawn([]);
+    if (autoSend && !isGenerating) {
+      const previo = inputText.trim();
+      const textoFinal = previo ? `${previo}\n\n${texto}` : texto;
+      setInputText('');
+      if (textareaRef.current) {
+        textareaRef.current.style.height = '38px';
+      }
+      onSendMessage(textoFinal);
+    } else {
+      appendToInput(texto);
+    }
+  };
+
+  const handleInsertManualStoryCubes = () => {
+    const parsed = parseManualStoryCubes(storyCubesManual);
+    if (parsed.length === 0) return;
+    appendToInput(formatStoryCubesResult(parsed));
+    setStoryCubesManual('');
+    setStoryCubesAbierto(false);
   };
 
   const consultarOraculo = (pregunta: string) => {
@@ -1739,6 +1855,16 @@ export const ChatView: React.FC<{
                 <p className="text-xs sm:text-sm text-[var(--text-secondary)] italic font-lora leading-relaxed">
                   Escribe la primera acción de tu personaje o espera a que el Narrador inicie el relato automáticamente.
                 </p>
+                {onImportExternalChat && (
+                  <button
+                    type="button"
+                    onClick={onImportExternalChat}
+                    className="mt-4 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[var(--accent)]/40 bg-[color-mix(in_srgb,var(--surface)_75%,transparent)] hover:border-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--accent)_10%,var(--surface))] text-[var(--accent)] font-cinzel text-xs font-bold cursor-pointer transition-colors shadow-2xs"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    Importar chat de Gemini
+                  </button>
+                )}
               </div>
             ) : (
               <ChatMessagesList
@@ -2072,6 +2198,110 @@ export const ChatView: React.FC<{
             </div>
           )}
 
+          {/* Panel desplegable de Story Cubes (1 a 3 cubos digitales o físicos de mesa) */}
+          {storyCubesAbierto && (
+            <div className="w-full max-w-[900px] rounded-xl border border-[color-mix(in_srgb,var(--bronze)_50%,transparent)] bg-[color-mix(in_srgb,var(--surface-soft)_88%,var(--bg-color))] p-3.5 space-y-3 shadow-lg">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 font-cinzel text-xs font-bold uppercase tracking-[0.06em] text-[var(--bronze)]">
+                  <Boxes className="w-4 h-4 shrink-0" /> Story Cubes
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setStoryCubesAbierto(false)}
+                  className="text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer p-1 rounded hover:bg-[var(--glass)] transition-colors"
+                  aria-label="Cerrar panel de Story Cubes"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {([1, 2, 3] as const).map(n => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => handleRollStoryCubes(n)}
+                    className={`rounded-lg px-3 py-1.5 font-cinzel text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                      storyCubesDrawn.length === n && storyCubesCount === n
+                        ? 'border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_14%,var(--surface))] text-[var(--accent)] shadow-xs'
+                        : 'border-[var(--user-border)] bg-[var(--surface)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                    }`}
+                  >
+                    <Boxes className="w-3.5 h-3.5" />
+                    <span>Tirar {n} {n === 1 ? 'cubo' : 'cubos'}</span>
+                  </button>
+                ))}
+                {storyCubesDrawn.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleRollStoryCubes(storyCubesCount)}
+                    className="rounded-lg px-2.5 py-1.5 font-cinzel text-xs text-[var(--text-secondary)] hover:text-[var(--accent)] border border-[var(--glass-border)] hover:bg-[var(--glass)] transition-colors cursor-pointer flex items-center gap-1"
+                    title="Volver a tirar estos cubos"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Re-tirar</span>
+                  </button>
+                )}
+              </div>
+
+              {storyCubesDrawn.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1 border-t border-[var(--glass-border)]">
+                  <div className="flex flex-wrap gap-2">
+                    {storyCubesDrawn.map((cube, i) => (
+                      <span
+                        key={`${cube.id}-${i}`}
+                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[color-mix(in_srgb,var(--bronze)_50%,transparent)] bg-[var(--surface)] text-xs sm:text-sm font-cinzel font-bold text-[var(--text-primary)] shadow-2xs"
+                      >
+                        <span className="text-[10px] text-[var(--accent)] opacity-80">{i + 1}</span>
+                        <span>{cube.label}</span>
+                      </span>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-1.5 ml-auto">
+                    <button
+                      type="button"
+                      onClick={() => handleInsertStoryCubes(false)}
+                      className="px-2.5 py-1.5 rounded-lg border border-[var(--user-border)] bg-[var(--surface)] hover:bg-[var(--glass)] font-cinzel text-xs font-bold text-[var(--text-primary)] cursor-pointer transition-colors"
+                    >
+                      Añadir al mensaje
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isGenerating}
+                      onClick={() => handleInsertStoryCubes(true)}
+                      className="px-3 py-1.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--on-accent)] font-cinzel text-xs font-bold shadow-xs cursor-pointer transition-colors disabled:opacity-50"
+                    >
+                      Enviar
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 pt-1.5 border-t border-[var(--glass-border)]">
+                <input
+                  value={storyCubesManual}
+                  onChange={e => setStoryCubesManual(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleInsertManualStoryCubes();
+                    }
+                  }}
+                  placeholder="¿Tiraste cubos físicos? Escribe los símbolos (ej. llave, cuervo, puente)"
+                  className="flex-1 min-w-[200px] bg-[var(--bg-color)] border border-[var(--glass-border)] rounded-lg px-2.5 py-1.5 text-xs font-lora outline-none focus:border-[var(--accent)]"
+                />
+                <button
+                  type="button"
+                  disabled={!storyCubesManual.trim()}
+                  onClick={handleInsertManualStoryCubes}
+                  className="px-2.5 py-1.5 rounded-lg border border-[var(--user-border)] bg-[var(--surface)] hover:border-[var(--accent)] hover:text-[var(--accent)] font-cinzel text-[11px] font-bold text-[var(--text-primary)] cursor-pointer transition-colors disabled:opacity-40"
+                >
+                  Añadir físicos
+                </button>
+              </div>
+            </div>
+          )}
+
           {/*
             Barra de dados.
 
@@ -2090,7 +2320,10 @@ export const ChatView: React.FC<{
           <div className="w-full flex flex-wrap justify-center gap-1.5 sm:flex-nowrap sm:gap-1.5 md:gap-2 items-center sm:justify-center sm:overflow-x-auto no-scrollbar scrollbar-none py-0.5 px-0.5">
             {hasOracle && (
               <button
-                onClick={() => setOraculoAbierto(v => !v)}
+                onClick={() => {
+                  setStoryCubesAbierto(false);
+                  setOraculoAbierto(v => !v);
+                }}
                 className={`shrink-0 rounded-lg px-2 sm:px-3 py-1 text-xs font-cinzel font-semibold border transition-all shadow-xs cursor-pointer flex items-center gap-1.5 ${
                   oraculoAbierto
                     ? 'bg-indigo-600 text-white border-indigo-600 shadow-indigo-500/30'
@@ -2134,6 +2367,25 @@ export const ChatView: React.FC<{
                 {d.label}
               </button>
             ))}
+
+            {/* Story Cubes narrativos (1 a 3 cubos) */}
+            <button
+              type="button"
+              onClick={() => {
+                setOraculoAbierto(false);
+                setStoryCubesAbierto(v => !v);
+              }}
+              className={`shrink-0 rounded-lg px-2 sm:px-2.5 py-1 text-xs font-cinzel font-bold border transition-all shadow-xs cursor-pointer flex items-center justify-center gap-1.5 hover:scale-105 active:scale-95 ${
+                storyCubesAbierto
+                  ? 'border-[var(--bronze)] text-[var(--on-accent)] bg-[var(--bronze)] shadow-sm'
+                  : 'border-[color-mix(in_srgb,var(--bronze)_50%,transparent)] text-[var(--bronze)] bg-[color-mix(in_srgb,var(--bronze)_10%,var(--surface))] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+              }`}
+              title="Tirar 1 a 3 Story Cubes (digitales o registrar cubos físicos)"
+              aria-label="Story Cubes"
+            >
+              <Boxes className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Cubes</span>
+            </button>
 
             {/* Acceso directo a Tiradas de PNJs y DM Manuales */}
             {onUpdateProject && (

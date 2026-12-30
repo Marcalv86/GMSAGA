@@ -8,10 +8,14 @@ import { quitarEtiquetasInternas } from './etiquetasInternas';
  */
 
 export interface RollRequest {
-  /** Habilidad o característica pedida, tal cual la escribió el Narrador. */
+  /** Habilidad o característica pedida, tal cual la escribió el Narrador (o contexto si es Story Cubes). */
   skill: string;
   /** Clase de dificultad, si la indicó. */
   dc?: number;
+  /** Tipo de tirada solicitada: dado clásico d20 o Story Cubes narrativos. */
+  kind?: 'dice' | 'story_cubes';
+  /** Cantidad de Story Cubes solicitados (1 a 3 habitualmente). */
+  cubeCount?: number;
   /** El texto original completo, para poder recortarlo del cuerpo del mensaje. */
   raw: string;
 }
@@ -26,12 +30,41 @@ const ROLL_REQUEST_RE =
 const DICE_LINE_RE =
   /^[ \t]*(?:\*{1,2})?`?🎲[ \t]*([^\n`]+?(?:\b(?:cd|dc|dificultad)\s*[:=]?\s*\d{1,3}|\bd20\b[^\n`]*))`?(?:\*{1,2})?[ \t]*$/gim;
 
+/**
+ * Peticiones explícitas de Story Cubes:
+ * - `[Story Cubes: 2]`, `[Story Cubes: 3 — qué esconde]`, `[Petición de Story Cubes: 2]`
+ * - `🎲 2 Story Cubes`, `🎲 Story Cubes (3) — qué hay en el cofre`
+ * - Línea suelta imperativa al final: `Tira 2 Story Cubes para saber qué esconde.` / `Story Cubes: 2`
+ */
+const STORY_CUBES_BRACKET_RE =
+  /(?:\*{1,2})?\[\s*(?:(?:petici[oó]n|tirada)\s+de\s+)?story\s*cubes?\s*(?::|\||—|-)\s*([^\]]+)\](?:\*{1,2})?/gi;
+
+const STORY_CUBES_LINE_RE =
+  /^[ \t]*(?:\*{1,2})?`?(?:🎲\s*)?(?:(?:tira|lanza|pide|tirada\s+de)\s+)?(?:(\d)\s*(?:a\s*(\d)\s*)?story\s*cubes?(?:\s*(?:[:—–-]\s*|\bpara\s+)([^\n`]+))?|story\s*cubes?\s*(?:\(\s*(\d)\s*\)|[:—–-]\s*(\d)(?:\s*[—–-]\s*([^\n`]+))?))`?(?:\*{1,2})?[ \t]*$/gim;
+
+function extractStoryCubesInfo(rawInner: string): { count: number; context: string } | null {
+  if (!/story\s*cubes?/i.test(rawInner)) return null;
+  const countMatch =
+    rawInner.match(/\b([1-9])\s*(?:cubos?|dados?)?\b/i) ||
+    rawInner.match(/\(\s*([1-9])\s*\)/);
+  const count = countMatch ? Math.max(1, Math.min(9, Number(countMatch[1]))) : 3;
+  const context = rawInner
+    .replace(/story\s*cubes?/gi, '')
+    .replace(/\b(?:tira|lanza|tirada|cubos?|dados?)\b/gi, '')
+    .replace(/\(\s*\d+\s*\)/g, '')
+    .replace(/\b[1-9]\b/g, '')
+    .replace(/^[\s|:—–-]+|[\s|:—–-]+$/g, '')
+    .trim();
+  return { count, context };
+}
+
 export function parseRollRequests(text: string): RollRequest[] {
   if (!text) return [];
   const lower = text.toLowerCase();
   const hasBracket = lower.includes('tirada') || lower.includes('salvaci');
   const hasDice = text.includes('🎲');
-  if (!hasBracket && !hasDice) return [];
+  const hasStoryCubes = /story\s*cubes?/i.test(text);
+  if (!hasBracket && !hasDice && !hasStoryCubes) return [];
 
   const out: RollRequest[] = [];
   const seen = new Set<string>();
@@ -39,6 +72,22 @@ export function parseRollRequests(text: string): RollRequest[] {
   const pushMatch = (rawContent: string, fullMatch: string) => {
     const clean = rawContent.trim();
     if (!clean) return;
+
+    // Detectar si una [Petición de Tirada: ...] pide en realidad Story Cubes
+    const scInfo = extractStoryCubesInfo(clean);
+    if (scInfo) {
+      const key = `story_cubes:${scInfo.count}:${scInfo.context.toLowerCase()}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({
+        kind: 'story_cubes',
+        cubeCount: scInfo.count,
+        skill: scInfo.context || 'Story Cubes',
+        raw: fullMatch
+      });
+      return;
+    }
+
     let dc: number | undefined = undefined;
     const cdMatch = clean.match(/(?:cd|dc|dificultad)\s*[:=]?\s*(\d{1,3})/i);
     if (cdMatch) {
@@ -48,6 +97,7 @@ export function parseRollRequests(text: string): RollRequest[] {
     if (seen.has(key)) return;
     seen.add(key);
     out.push({
+      kind: 'dice',
       skill: clean,
       dc,
       raw: fullMatch
@@ -70,6 +120,47 @@ export function parseRollRequests(text: string): RollRequest[] {
     }
   }
 
+  if (hasStoryCubes) {
+    STORY_CUBES_BRACKET_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = STORY_CUBES_BRACKET_RE.exec(text)) !== null) {
+      const inner = (match[1] || '').trim();
+      // Evitar confundir resultados ya tirados tipo [Story Cubes (3): Llave · Cuervo · Mapa]
+      if (/[·•]/.test(inner)) continue;
+      const scInfo = extractStoryCubesInfo(`Story Cubes ${inner}`);
+      if (scInfo) {
+        const key = `story_cubes:${scInfo.count}:${scInfo.context.toLowerCase()}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({
+          kind: 'story_cubes',
+          cubeCount: scInfo.count,
+          skill: scInfo.context || 'Story Cubes',
+          raw: match[0]
+        });
+      }
+    }
+
+    STORY_CUBES_LINE_RE.lastIndex = 0;
+    while ((match = STORY_CUBES_LINE_RE.exec(text)) !== null) {
+      const fullLine = match[0];
+      // Si ya viene con corchetes de resultado, lo gestiona RollBadge
+      if (/^\s*\[/.test(fullLine)) continue;
+      const numRaw = match[2] || match[1] || match[4] || match[5];
+      const count = numRaw ? Math.max(1, Math.min(9, Number(numRaw))) : 3;
+      const context = (match[3] || match[6] || '').replace(/[.]+$/, '').trim();
+      const key = `story_cubes:${count}:${context.toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        kind: 'story_cubes',
+        cubeCount: count,
+        skill: context || 'Story Cubes',
+        raw: fullLine
+      });
+    }
+  }
+
   return out;
 }
 
@@ -78,9 +169,15 @@ export function stripRollRequests(text: string): string {
   if (!text) return text;
   ROLL_REQUEST_RE.lastIndex = 0;
   DICE_LINE_RE.lastIndex = 0;
+  STORY_CUBES_BRACKET_RE.lastIndex = 0;
+  STORY_CUBES_LINE_RE.lastIndex = 0;
   return text
     .replace(ROLL_REQUEST_RE, '')
     .replace(DICE_LINE_RE, '')
+    .replace(STORY_CUBES_BRACKET_RE, (full, inner: string) =>
+      /[·•]/.test(inner || '') ? full : ''
+    )
+    .replace(STORY_CUBES_LINE_RE, full => (/^\s*\[/.test(full) ? full : ''))
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')

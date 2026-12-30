@@ -19,6 +19,7 @@ import {
   Swords,
   Trash2,
   TriangleAlert,
+  Upload,
   X
 } from 'lucide-react';
 import {
@@ -60,6 +61,10 @@ const InstallAppModal = lazy(() =>
 const LocalStorageModal = lazy(() =>
   import('./components/LocalStorageModal').then(m => ({ default: m.LocalStorageModal }))
 );
+const ImportGeminiChatModal = lazy(() =>
+  import('./components/ImportGeminiChatModal').then(m => ({ default: m.ImportGeminiChatModal }))
+);
+import type { ImportedChatSubmission } from './components/ImportGeminiChatModal';
 import { logError, logInfo, logWarn } from './utils/logger';
 import { presionDelMinuto } from './utils/callLog';
 import { conciliarAfinidadesTrasSincronizar } from './utils/affinityProgression';
@@ -329,6 +334,7 @@ export default function App() {
   const [isApiKeyModalOpen, setIsApiKeyModalOpen] = useState(false);
   const [currentActiveModel, setCurrentActiveModel] = useState<string>(() => getStoredModel());
   const [isLocalStorageModalOpen, setIsLocalStorageModalOpen] = useState(false);
+  const [isImportGeminiChatModalOpen, setIsImportGeminiChatModalOpen] = useState(false);
   /**
    * Cuánto se espera desde el último archivo antes de revincular la biblioteca.
    *
@@ -3139,6 +3145,57 @@ export default function App() {
       void handleTriggerMemorySyncWithAI();
       void repasarElCuadernoAlCerrar(capituloCerrado);
     }
+  };
+
+  const handleImportGeminiChat = (payload: ImportedChatSubmission) => {
+    if (!currentPId || !currentProject || payload.messages.length === 0) return;
+
+    if (payload.destination === 'append_current' && currentChat) {
+      const updated = currentChats.map(ch =>
+        ch.id === currentChat.id
+          ? {
+              ...ch,
+              messages: [...(ch.messages || []), ...payload.messages],
+            }
+          : ch
+      );
+      setCurrentChats(updated);
+      saveLocalChats(currentPId, updated);
+      setActiveTab('chat');
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        setIsSidebarOpen(false);
+      }
+      logInfo(
+        'storage',
+        `Chat importado en «${currentChat.name}»`,
+        `${payload.messages.length} turnos añadidos (${payload.sourceLabel}).`,
+        { projectName: currentProject.name, chatName: currentChat.name }
+      );
+      return;
+    }
+
+    const newChatId = 'cap_' + Date.now();
+    const newChat: Chat = {
+      id: newChatId,
+      name: payload.chapterTitle.trim() || `Capítulo ${currentChats.length + 1}`,
+      messages: payload.messages,
+      autoTitled: true,
+    };
+
+    const updated = [...currentChats, newChat];
+    setCurrentChats(updated);
+    saveLocalChats(currentPId, updated);
+    setCurrentChatId(newChatId);
+    setActiveTab('chat');
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setIsSidebarOpen(false);
+    }
+    logInfo(
+      'storage',
+      `Capítulo importado: «${newChat.name}»`,
+      `${payload.messages.length} turnos importados (${payload.sourceLabel}).`,
+      { projectName: currentProject.name, chatName: newChat.name }
+    );
   };
 
   /*
@@ -6554,6 +6611,19 @@ export default function App() {
         </Suspense>
       )}
 
+      {isImportGeminiChatModalOpen && (
+        <Suspense fallback={null}>
+          <ImportGeminiChatModal
+            isOpen={isImportGeminiChatModalOpen}
+            onClose={() => setIsImportGeminiChatModalOpen(false)}
+            defaultChapterTitle={`Capítulo ${currentChats.length + 1}`}
+            currentChapterName={currentChat?.name}
+            currentChapterMessageCount={currentChat?.messages?.length || 0}
+            onConfirmImport={handleImportGeminiChat}
+          />
+        </Suspense>
+      )}
+
       <Modals
         promptConfig={promptConfig}
         setPromptConfig={setPromptConfig}
@@ -6731,6 +6801,16 @@ export default function App() {
                   <BookCheck className="w-4 h-4" />
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setIsImportGeminiChatModalOpen(true)}
+                disabled={!currentPId}
+                title="Importar chat jugado en Gemini (texto copiado, Docs, Takeout o JSON)"
+                aria-label="Importar chat de Gemini"
+                className="min-h-[36px] min-w-[36px] rounded-lg border border-[var(--glass-border)] hover:text-[var(--accent)] hover:border-[var(--accent)] disabled:opacity-40 cursor-pointer flex items-center justify-center"
+              >
+                <Upload className="w-4 h-4" />
+              </button>
               <button
                 onClick={handleCreateChat}
                 disabled={!currentPId}
@@ -7028,6 +7108,7 @@ export default function App() {
               isNearTokenLimit={isCurrentChatNearTokenLimit}
               chatTokensCount={effectiveChatTokens}
               onCreateNewChat={handleCreateChat}
+              onImportExternalChat={() => setIsImportGeminiChatModalOpen(true)}
               onArchiveChatAsFile={handleArchiveChatAsFile}
               onUnarchiveChatAsFile={() => void handleUnarchiveChat(currentChat)}
               isArchived={!!buscarArchivoDeCapitulo(currentFiles, currentChat?.id || '')}
