@@ -21,6 +21,7 @@ import {
 } from '../types';
 import type { Aprendizaje, CambioDeInventario, CartaPreparada, Faccion, InventoryItem, MovimientoOculto, PlayerAttributes, PlayerCurrencies, RelojOculto } from '../types';
 import { stripRollRequests, stripStateTag } from './rollRequests';
+import { stripExportedModelThoughts } from './geminiChatImport';
 import { quitarEtiquetasInternas } from './etiquetasInternas';
 import { ampliarConPuentes, buscar, construirIndice } from './localSearch';
 import { DEFAULT_DM_INSTRUCTIONS } from './defaultDirectives';
@@ -4167,10 +4168,12 @@ ${bloqueVivo}`;
   let lastRole = '';
   for (const m of historyCompleto) {
     const r = m.role;
+    const cleanText = stripExportedModelThoughts(m.content || '').text;
+    if (!cleanText) continue;
     if (r === lastRole) {
-      contents[contents.length - 1].parts.push({ text: '\n\n' + m.content });
+      contents[contents.length - 1].parts.push({ text: '\n\n' + cleanText });
     } else {
-      contents.push({ role: r, parts: [{ text: m.content }] });
+      contents.push({ role: r, parts: [{ text: cleanText }] });
       lastRole = r;
     }
   }

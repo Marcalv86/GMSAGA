@@ -5,6 +5,7 @@ import { stripRollRequests, stripStateTag } from '../utils/rollRequests';
 import { formatNarrativeText } from '../utils/textFormatter';
 import { parseSceneHUD } from './SceneHUDCard';
 import { extractEditorialMeta } from '../utils/editorialNotes';
+import { stripExportedModelThoughts } from '../utils/geminiChatImport';
 import { exportNovelToPDF, exportNovelToMarkdown } from '../utils/pdfExport';
 import { novelizeUserMessage, batchNovelizeMessages } from '../utils/geminiHelper';
 import {
@@ -804,9 +805,10 @@ export const NovelReaderView: React.FC<NovelReaderViewProps> = ({
                         );
                       }
 
-                      // Turno del Narrador / Modelo (sin HUD, sin [OOC] ni Pendientes)
+                      // Turno del Narrador / Modelo (sin HUD, sin pensamientos exportados, sin [OOC] ni Pendientes)
+                      const { text: cleanWithoutThoughts } = stripExportedModelThoughts(msg.content || '');
                       const { narrativeText: cleanWithoutHud } = parseSceneHUD(
-                        stripStateTag(stripRollRequests(msg.content))
+                        stripStateTag(stripRollRequests(cleanWithoutThoughts))
                       );
                       const { cleanedText: pureNovelText } = extractEditorialMeta(cleanWithoutHud);
                       const formattedNovel = formatNarrativeText(pureNovelText);

@@ -485,9 +485,9 @@ test('separate prepaid API key routes cleanly in all 4 modes and tracks estimate
   } = await import('./usageStats');
 
   store.clear();
-  const free1 = 'AIzaSyFreeKeyOne11111111111111111111111';
-  const free2 = 'AIzaSyFreeKeyTwo22222222222222222222222';
-  const prepaid = 'AIzaSyPrepaidKey99999999999999999999999';
+  const free1 = 'test-free-key-one-0001';
+  const free2 = 'test-free-key-two-0002';
+  const prepaid = 'test-prepaid-key-9999';
 
   setStoredApiKeys([free1, free2]);
   setStoredKeyRotationMode('failover_only');

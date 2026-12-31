@@ -38,7 +38,179 @@ const FORMAT_LABELS: Record<DetectedChatFormat, string> = {
  * pero sí aparece «Mostrar pensamiento» justo antes de la respuesta del modelo.
  */
 const GEMINI_THINKING_MARKER_RE =
-  /^(?:(?:mostrar|ocultar|ver)\s+(?:el\s+)?(?:pensamiento|razonamiento|proceso\s+de\s+pensamiento)s?|(?:show|hide|view)\s+thinking|pensamiento|razonamiento|thinking|pensando\.{0,3})$/i;
+  /^(?:(?:mostrar|ocultar|ver)\s+(?:el\s+)?(?:pensamiento|razonamiento|proceso\s+de\s+pensamiento)s?|(?:show|hide|view)\s+thinking|thinking\s+steps?|thinking\s+process|thought\s+for\s+[\w\s.,]+|pasos\s+de\s+pensamiento|proceso\s+de\s+pensamiento|pensó\s+durante\s+[\w\s.,]+|pensamientos?|razonamiento|thinking|thoughts?|pensando\.{0,3})$/i;
+
+/**
+ * Cabeceras de bloques de pensamiento exportados dentro de citas Markdown (`> **Thinking steps**`)
+ * o `<details><summary>...</summary></details>` por extensiones de exportación de Gemini/AI Studio.
+ */
+const EXPORTED_THINKING_HEADER_RE =
+  /^(?:thinking\s+steps?|thinking\s+process|thinking|thoughts?|thought\s+for\s+[\w\s.,]+|reasoning|chain\s+of\s+thought|internal\s+thoughts?|model\s+thoughts?|pasos\s+de\s+pensamiento|proceso\s+de\s+pensamiento|pensamientos?|razonamiento|pensó\s+durante\s+[\w\s.,]+|(?:show|hide|view)\s+thinking|(?:mostrar|ocultar|ver)\s+(?:el\s+)?(?:pensamiento|razonamiento)s?)$/i;
+
+/**
+ * Cabeceras de metadatos de fecha/hora + modelo que añaden los exportadores de Gemini/AI Studio
+ * (ej. `> 12/28/2026 21:57:13 · Neon High`, `> 2026-12-28 21:57:13 · Gemini 2.5 Pro`, `> 12/28/2026 21:57:13`).
+ */
+const EXPORTED_META_WITH_MODEL_RE =
+  /^(?:\d{1,4}[/-]\d{1,2}[/-]\d{1,4})[,\s]+\d{1,2}:\d{2}(?::\d{2})?(?:\s*(?:am|pm|a\.?\s*m\.?|p\.?\s*m\.?))?\s*[·•|\-–]\s*[^\n.!?]{1,65}$/i;
+
+const EXPORTED_META_TIMESTAMP_ONLY_RE =
+  /^(?:\d{1,4}[/-]\d{1,2}[/-]\d{1,4})[,\s]+\d{1,2}:\d{2}(?::\d{2})?(?:\s*(?:am|pm|a\.?\s*m\.?|p\.?\s*m\.?))?$/i;
+
+/**
+ * Componentes no soportados que insertan exportadores como Gemini Exporter
+ * (ej. `> **Unsupported component** · action\_card\_content`).
+ */
+const EXPORTED_UNSUPPORTED_COMPONENT_RE =
+  /^(?:\*\*|__)?unsupported\s+component(?:\*\*|__)?(?:\s*[·•|\-–:]\s*.*)?$/i;
+
+/**
+ * Pie de página automático añadido al final del archivo por extensiones de exportación
+ * (ej. `Powered by Gemini Exporter (https://www.ai-chat-exporter.com)`).
+ */
+const EXPORTED_FOOTER_RE =
+  /^(?:powered\s+by|exported\s+(?:with|by|via))\s+(?:\[)?(?:gemini|ai\s+chat|chatgpt|claude)\s+exporter(?:\]\([^)]*\))?(?:\s*\([^)]*\))?\.?$/i;
+
+/**
+ * Líneas de metadatos de cabecera en archivos exportados por Gemini Exporter
+ * (`**Created:** ...`, `**Updated:** ...`, `**Exported:** ...`, `**Link:** [...]`).
+ */
+const EXPORTED_FRONTMATTER_META_RE =
+  /^(?:\*\*|__)?(?:created|updated|exported|link|url|source|model|date|creado|actualizado|exportado|enlace)(?:\s*:\s*(?:\*\*|__)?\s*|(?:\*\*|__)\s*:\s*)\S/i;
+
+function unwrapMarkdownDecor(s: string): string {
+  return s
+    .replace(/^#{1,6}\s+/, '')
+    .replace(/^[*_~`]+/, '')
+    .replace(/[*_~`]+$/, '')
+    .replace(/:$/, '')
+    .trim();
+}
+
+/**
+ * Elimina bloques de pensamiento interno del modelo y cabeceras de metadatos
+ * (fecha/hora · nombre de modelo) generados por exportadores de Gemini / AI Studio,
+ * tanto en formato de citas Markdown (`> **Thinking steps** ...`), como en etiquetas
+ * `<details><summary>Thinking...</summary></details>` o `<thinking>...</thinking>`.
+ *
+ * Respeta intactas las citas narrativas normales (cartas, notas, diálogos citados)
+ * que no pertenecen a un bloque de pensamiento ni a metadatos de exportación.
+ */
+export function stripExportedModelThoughts(raw: string): {
+  text: string;
+  removedLines: number;
+  hadThinkingBlock: boolean;
+} {
+  if (!raw) return { text: '', removedLines: 0, hadThinkingBlock: false };
+
+  let removedLines = 0;
+  let hadThinkingBlock = false;
+
+  // 1) Bloques XML explícitos <thinking> / <thought> / <thoughts> / <reasoning>
+  let working = normalizeNewlines(raw).replace(
+    /<(thinking|thought|thoughts|reasoning)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gi,
+    match => {
+      removedLines += Math.max(1, match.split('\n').length);
+      hadThinkingBlock = true;
+      return '';
+    }
+  );
+
+  // 2) Bloques desplegables <details><summary>Thinking...</summary>...</details>
+  working = working.replace(
+    /<details\b[^>]*>\s*<summary\b[^>]*>([\s\S]*?)<\/summary>[\s\S]*?<\/details>/gi,
+    (match, summary: string) => {
+      const cleanSummary = unwrapMarkdownDecor(summary.replace(/<[^>]+>/g, '').trim());
+      if (EXPORTED_THINKING_HEADER_RE.test(cleanSummary)) {
+        removedLines += Math.max(1, match.split('\n').length);
+        hadThinkingBlock = true;
+        return '';
+      }
+      return match;
+    }
+  );
+
+  // 3) Citas Markdown (`> ...`) de metadatos y bloques `> **Thinking steps**`
+  const lines = working.split('\n');
+  const kept: string[] = [];
+  let inQuotedThinking = false;
+  let justStrippedMetaQuote = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    const isBlockquote = trimmed.startsWith('>');
+
+    if (inQuotedThinking) {
+      if (!trimmed) {
+        // Las exportaciones suelen separar los pasos con líneas en blanco entre citas `>`
+        continue;
+      }
+      if (isBlockquote) {
+        removedLines += 1;
+        continue;
+      }
+      // Primera línea no vacía fuera de cita `>`: termina el bloque de pensamiento
+      inQuotedThinking = false;
+      justStrippedMetaQuote = false;
+    }
+
+    if (isBlockquote) {
+      const inner = trimmed.replace(/^>+\s*/, '').trim();
+
+      // Línea de cita vacía justo tras metadatos o pensamiento (las barras rojas vacías)
+      if (!inner && justStrippedMetaQuote) {
+        removedLines += 1;
+        continue;
+      }
+
+      const plainInner = unwrapMarkdownDecor(inner);
+
+      // Cabecera de metadatos de exportación: `> 12/28/2026 21:57:13 · Neon High` o `> 12/28/2026 21:57:13`
+      if (
+        EXPORTED_META_WITH_MODEL_RE.test(plainInner) ||
+        EXPORTED_META_TIMESTAMP_ONLY_RE.test(plainInner) ||
+        EXPORTED_UNSUPPORTED_COMPONENT_RE.test(inner)
+      ) {
+        removedLines += 1;
+        justStrippedMetaQuote = true;
+        continue;
+      }
+
+      // Inicio de bloque de pensamiento en cita Markdown: `> **Thinking steps**`, `> **Pensamiento**`, etc.
+      if (plainInner && EXPORTED_THINKING_HEADER_RE.test(plainInner)) {
+        removedLines += 1;
+        hadThinkingBlock = true;
+        inQuotedThinking = true;
+        justStrippedMetaQuote = true;
+        continue;
+      }
+
+      justStrippedMetaQuote = false;
+      kept.push(line);
+      continue;
+    }
+
+    // Fuera de citas: eliminar también líneas de metadatos `12/28/2026 21:57:13 · Neon High` o pie del exportador
+    if (trimmed) {
+      const plainLine = unwrapMarkdownDecor(trimmed);
+      if (EXPORTED_META_WITH_MODEL_RE.test(plainLine) || EXPORTED_FOOTER_RE.test(trimmed)) {
+        removedLines += 1;
+        justStrippedMetaQuote = true;
+        continue;
+      }
+      justStrippedMetaQuote = false;
+    }
+
+    kept.push(line);
+  }
+
+  return {
+    text: cleanMessageContent(kept.join('\n')),
+    removedLines,
+    hadThinkingBlock,
+  };
+}
 
 /**
  * Líneas de interfaz que aparecen al copiar y pegar directamente desde
@@ -93,6 +265,8 @@ const GEMINI_UI_NOISE_PATTERNS: RegExp[] = [
   /^escribe\s+una\s+petición\s+aquí.*$/i,
   /^enter\s+a\s+prompt\s+here.*$/i,
   /^(?:nuevo\s+chat|new\s+chat|conversaciones\s+recientes|chats\s+recientes|recientes|recent|gemas|gems|gestor\s+de\s+gemas|actividad|activity|configuración|ajustes|settings|ayuda|help|gemini\s+advanced)$/i,
+  // Pie de página de extensiones de exportación (Gemini Exporter, AI Chat Exporter)
+  EXPORTED_FOOTER_RE,
   // Ligaduras de iconos Material Symbols / mat-icon filtradas en copias HTML
   /^(?:thumb_up|thumb_down|content_copy|volume_up|more_vert|share|edit|refresh|expand_more|expand_less|keyboard_arrow_down|keyboard_arrow_up|spark|auto_awesome|check|close|send|mic|add_photo_alternate|open_in_new|flag|redo|tune|menu|search)$/i,
 ];
@@ -375,6 +549,33 @@ export function htmlFragmentToText(html: string): string {
     'form',
   ]);
 
+  // Eliminar <details> y <blockquote> HTML que contengan bloques de pensamiento del modelo
+  text = text.replace(
+    /<details\b[^>]*>\s*<summary\b[^>]*>([\s\S]*?)<\/summary>[\s\S]*?<\/details>/gi,
+    (match, summary: string) => {
+      const cleanSummary = unwrapMarkdownDecor(summary.replace(/<[^>]+>/g, '').trim());
+      return EXPORTED_THINKING_HEADER_RE.test(cleanSummary) ? '' : match;
+    }
+  );
+  text = text.replace(
+    /<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi,
+    (match, inner: string) => {
+      const firstLine = decodeHtmlEntities(inner.replace(/<[^>]+>/g, '\n'))
+        .split('\n')
+        .map(l => unwrapMarkdownDecor(l.trim()))
+        .find(Boolean) || '';
+      if (
+        EXPORTED_THINKING_HEADER_RE.test(firstLine) ||
+        EXPORTED_META_WITH_MODEL_RE.test(firstLine) ||
+        EXPORTED_META_TIMESTAMP_ONLY_RE.test(firstLine) ||
+        EXPORTED_UNSUPPORTED_COMPONENT_RE.test(firstLine)
+      ) {
+        return '';
+      }
+      return match;
+    }
+  );
+
   text = text
     .replace(/<!--[\s\S]*?-->/g, '')
     // Eliminar spans de iconos Google Symbols / Material Icons
@@ -405,11 +606,16 @@ export function htmlFragmentToText(html: string): string {
 
 function stripFileExtension(fileName?: string): string | undefined {
   if (!fileName) return undefined;
-  const cleaned = fileName
+  let cleaned = fileName
     .replace(/\.[^.]+$/, '')
     .replace(/[_-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+  // Quitar prefijo redundante de exportadores como `Gemini-Sesión 1.md` -> `Sesión 1`
+  const withoutGeminiPrefix = cleaned.replace(/^gemini\s+/i, '').trim();
+  if (withoutGeminiPrefix && withoutGeminiPrefix.length >= 2) {
+    cleaned = withoutGeminiPrefix;
+  }
   if (!cleaned) return undefined;
   if (/^(?:myactivity|mi\s*actividad|chat|gemini|export|conversacion|conversación)$/i.test(cleaned)) {
     return undefined;
@@ -447,7 +653,7 @@ function stripGeminiNoiseLines(raw: string): { text: string; removed: number; ha
 function mergeConsecutiveSameRole(messages: Message[]): Message[] {
   const merged: Message[] = [];
   for (const msg of messages) {
-    const content = cleanMessageContent(msg.content);
+    const content = cleanMessageContent(stripExportedModelThoughts(msg.content).text);
     if (!content) continue;
     const prev = merged[merged.length - 1];
     if (prev && prev.role === msg.role) {
@@ -864,13 +1070,12 @@ function tryParseHtmlChat(raw: string, fileName?: string): ParsedImportedChat | 
 
 function matchSpeakerLine(rawLine: string): { role: 'user' | 'model'; rest: string; isGeminiLabel: boolean } | null {
   const trimmed = rawLine.trim();
-  if (!trimmed) return null;
+  if (!trimmed || trimmed.startsWith('>')) return null;
 
-  // Quitar decoración de cabecera Markdown (#, >, **, __, emoji de rol, :)
-  // NO quitar cursiva simple (*texto* / _texto_) para no cortar diálogos/énfasis literario.
+  // Quitar decoración de cabecera Markdown (#, **, __, emoji de rol, :)
+  // NO quitar cursiva simple (*texto* / _texto_) ni citas (`>`) para no cortar prosa ni pensamientos citados.
   const strippedHeader = trimmed
     .replace(/^#{1,6}\s+/, '')
-    .replace(/^>\s*/, '')
     .replace(/^(?:[👤🧑🧙‍♀️🧙‍♂️✍️✨🤖🎲📖🖋️🕯️]\s*)/, '')
     .replace(/^(?:\*\*|__)/, '')
     .replace(/(?:\*\*|__)$/, '')
@@ -893,7 +1098,7 @@ function matchSpeakerLine(rawLine: string): { role: 'user' | 'model'; rest: stri
   }
 
   // Prefijos en línea ("Tú: texto", "**Gemini:** texto", "PJ: ...")
-  const inlineSource = trimmed.replace(/^#{1,6}\s+/, '').replace(/^>\s*/, '');
+  const inlineSource = trimmed.replace(/^#{1,6}\s+/, '');
   const userInline = inlineSource.match(USER_INLINE_RE);
   if (userInline) {
     return { role: 'user', rest: userInline[1].trim(), isGeminiLabel: false };
@@ -924,7 +1129,19 @@ function looksLikeRealPreHeaderProse(text: string): boolean {
 }
 
 function parseTextChat(raw: string, fileName?: string): ParsedImportedChat {
-  const lines = normalizeNewlines(raw).split('\n');
+  // Primero limpiamos bloques XML/details y citas de pensamientos exportados (> **Thinking steps** ...)
+  // conservando un marcador ligero temporal cuando había pensamiento tras texto de usuario sin cabecera Gemini.
+  const preNormalized = normalizeNewlines(raw)
+    .replace(/<(thinking|thought|thoughts|reasoning)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gi, '\nMostrar pensamiento\n')
+    .replace(
+      /<details\b[^>]*>\s*<summary\b[^>]*>([\s\S]*?)<\/summary>[\s\S]*?<\/details>/gi,
+      (match, summary: string) => {
+        const cleanSummary = unwrapMarkdownDecor(summary.replace(/<[^>]+>/g, '').trim());
+        return EXPORTED_THINKING_HEADER_RE.test(cleanSummary) ? '\nMostrar pensamiento\n' : match;
+      }
+    );
+
+  const lines = preNormalized.split('\n');
 
   const messages: Message[] = [];
   let currentRole: 'user' | 'model' | null = null;
@@ -933,13 +1150,18 @@ function parseTextChat(raw: string, fileName?: string): ParsedImportedChat {
   let detectedSpeakersCount = 0;
   let sawGeminiLabel = false;
   let cleanedNoiseLines = 0;
+  let inQuotedThinking = false;
+  let justStrippedMetaQuote = false;
+  let extractedDocTitle: string | undefined;
 
   const flushCurrent = () => {
     if (!currentRole) {
       currentLines = [];
       return;
     }
-    const content = cleanMessageContent(currentLines.join('\n'));
+    const strippedThoughts = stripExportedModelThoughts(currentLines.join('\n'));
+    cleanedNoiseLines += strippedThoughts.removedLines;
+    const content = cleanMessageContent(strippedThoughts.text);
     if (content) {
       messages.push({ role: currentRole, content });
     }
@@ -948,7 +1170,51 @@ function parseTextChat(raw: string, fileName?: string): ParsedImportedChat {
 
   const commitLeadingBefore = (firstDetectedRole: 'user' | 'model') => {
     if (leadingLines.length === 0) return;
-    const rawLeading = cleanMessageContent(leadingLines.join('\n'));
+
+    // Extraer cabecera de exportación Markdown (`# Sesión 1` + `**Created:** / **Updated:** / **Exported:** / **Link:**`)
+    // para usar el título como nombre de capítulo y evitar que los metadatos se importen como un falso turno 1.
+    const rawBlockLines = leadingLines.map(l => l.trim());
+    const nonEmptyLeading = rawBlockLines.filter(Boolean);
+    const hasExporterMeta = nonEmptyLeading.some(l => EXPORTED_FRONTMATTER_META_RE.test(l));
+
+    let remainingLeading = leadingLines;
+    if (hasExporterMeta) {
+      const filtered: string[] = [];
+      for (const l of leadingLines) {
+        const t = l.trim();
+        if (!t) {
+          filtered.push('');
+          continue;
+        }
+        if (/^#\s+\S/.test(t) && !extractedDocTitle) {
+          const candidateTitle = unwrapMarkdownDecor(t.replace(/^#\s+/, '').trim());
+          if (candidateTitle && !/^(?:gemini|chat|conversaci[oó]n|export)$/i.test(candidateTitle)) {
+            extractedDocTitle = candidateTitle.slice(0, 72);
+          }
+          cleanedNoiseLines += 1;
+          continue;
+        }
+        if (EXPORTED_FRONTMATTER_META_RE.test(t) || /^-{3,}$/.test(t)) {
+          if (/gemini\.google\.com/i.test(t)) sawGeminiLabel = true;
+          cleanedNoiseLines += 1;
+          continue;
+        }
+        filtered.push(l);
+      }
+      remainingLeading = filtered;
+    } else if (nonEmptyLeading.length === 1 && /^#\s+\S/.test(nonEmptyLeading[0])) {
+      const candidateTitle = unwrapMarkdownDecor(nonEmptyLeading[0].replace(/^#\s+/, '').trim());
+      if (candidateTitle && !/^(?:gemini|chat|conversaci[oó]n|export)$/i.test(candidateTitle)) {
+        extractedDocTitle = candidateTitle.slice(0, 72);
+      }
+      cleanedNoiseLines += 1;
+      leadingLines = [];
+      return;
+    }
+
+    const strippedLeading = stripExportedModelThoughts(remainingLeading.join('\n'));
+    cleanedNoiseLines += strippedLeading.removedLines;
+    const rawLeading = cleanMessageContent(strippedLeading.text);
     leadingLines = [];
     if (!rawLeading) return;
 
@@ -974,24 +1240,80 @@ function parseTextChat(raw: string, fileName?: string): ParsedImportedChat {
     }
   };
 
+  const switchToModelFromThinkingMarker = () => {
+    sawGeminiLabel = true;
+    if (currentRole === 'user') {
+      flushCurrent();
+      currentRole = 'model';
+      detectedSpeakersCount += 1;
+    } else if (currentRole === null && leadingLines.length > 0) {
+      commitLeadingBefore('model');
+      currentRole = 'model';
+      detectedSpeakersCount += 1;
+    }
+  };
+
   for (const line of lines) {
     const trimmed = line.trim();
+    const isBlockquote = trimmed.startsWith('>');
 
-    // 1) Botón «Mostrar pensamiento» / «Show thinking»:
+    // 0) Si estamos dentro de un bloque de pensamiento en cita Markdown (`> **Thinking steps** ...`),
+    // descartamos todas las líneas citadas y líneas en blanco intermedias hasta la primera línea normal.
+    if (inQuotedThinking) {
+      if (!trimmed) {
+        continue;
+      }
+      if (isBlockquote) {
+        cleanedNoiseLines += 1;
+        continue;
+      }
+      inQuotedThinking = false;
+      justStrippedMetaQuote = false;
+    }
+
+    // 0b) Metadatos de exportación y cabeceras de pensamiento en cita Markdown (`> ...`)
+    if (isBlockquote) {
+      const inner = trimmed.replace(/^>+\s*/, '').trim();
+      if (!inner && justStrippedMetaQuote) {
+        cleanedNoiseLines += 1;
+        continue;
+      }
+      const plainInner = unwrapMarkdownDecor(inner);
+      if (
+        EXPORTED_META_WITH_MODEL_RE.test(plainInner) ||
+        EXPORTED_META_TIMESTAMP_ONLY_RE.test(plainInner) ||
+        EXPORTED_UNSUPPORTED_COMPONENT_RE.test(inner)
+      ) {
+        cleanedNoiseLines += 1;
+        justStrippedMetaQuote = true;
+        sawGeminiLabel = true;
+        continue;
+      }
+      if (plainInner && EXPORTED_THINKING_HEADER_RE.test(plainInner)) {
+        cleanedNoiseLines += 1;
+        inQuotedThinking = true;
+        justStrippedMetaQuote = true;
+        switchToModelFromThinkingMarker();
+        continue;
+      }
+      justStrippedMetaQuote = false;
+    } else if (trimmed) {
+      const plainLine = unwrapMarkdownDecor(trimmed);
+      if (EXPORTED_META_WITH_MODEL_RE.test(plainLine)) {
+        cleanedNoiseLines += 1;
+        justStrippedMetaQuote = true;
+        sawGeminiLabel = true;
+        continue;
+      }
+      justStrippedMetaQuote = false;
+    }
+
+    // 1) Botón «Mostrar pensamiento» / «Show thinking» / «Thinking steps»:
     // Si estábamos en turno de usuario (o con texto inicial de usuario), marca el inicio
     // de la respuesta de Gemini incluso cuando no existe cabecera «Gemini dijo».
-    if (trimmed && GEMINI_THINKING_MARKER_RE.test(trimmed)) {
+    if (trimmed && GEMINI_THINKING_MARKER_RE.test(unwrapMarkdownDecor(trimmed))) {
       cleanedNoiseLines += 1;
-      sawGeminiLabel = true;
-      if (currentRole === 'user') {
-        flushCurrent();
-        currentRole = 'model';
-        detectedSpeakersCount += 1;
-      } else if (currentRole === null && leadingLines.length > 0) {
-        commitLeadingBefore('model');
-        currentRole = 'model';
-        detectedSpeakersCount += 1;
-      }
+      switchToModelFromThinkingMarker();
       continue;
     }
 
@@ -1043,18 +1365,19 @@ function parseTextChat(raw: string, fileName?: string): ParsedImportedChat {
       messages: merged,
       format: sawGeminiLabel ? 'gemini_text' : 'labeled_text',
       formatLabel: sawGeminiLabel ? FORMAT_LABELS.gemini_text : FORMAT_LABELS.labeled_text,
-      suggestedTitle: stripFileExtension(fileName),
+      suggestedTitle: extractedDocTitle || stripFileExtension(fileName),
       warnings,
       cleanedNoiseLines,
     };
   }
 
   // Fallback 1: texto separado por líneas horizontales (---, ***, ===)
-  const { text: withoutNoise, removed: fallbackNoise } = stripGeminiNoiseLines(raw);
+  const { text: withoutThoughts, removedLines: thoughtRemoved } = stripExportedModelThoughts(raw);
+  const { text: withoutNoise, removed: fallbackNoise } = stripGeminiNoiseLines(withoutThoughts);
   const cleanedWhole = cleanMessageContent(withoutNoise);
   const sepChunks = cleanedWhole
     .split(/\n[ \t]*(?:-{3,}|\*{3,}|={3,})[ \t]*\n/)
-    .map(c => cleanMessageContent(c))
+    .map(c => cleanMessageContent(stripExportedModelThoughts(c).text))
     .filter(Boolean);
 
   if (sepChunks.length >= 2) {
@@ -1070,7 +1393,7 @@ function parseTextChat(raw: string, fileName?: string): ParsedImportedChat {
       warnings: [
         'Se han alternado los turnos entre Jugadora y Narrador a partir de los separadores (---). Si empezaba el Narrador, pulsa «Invertir roles».',
       ],
-      cleanedNoiseLines: Math.max(cleanedNoiseLines, fallbackNoise),
+      cleanedNoiseLines: Math.max(cleanedNoiseLines, fallbackNoise + thoughtRemoved),
     };
   }
 

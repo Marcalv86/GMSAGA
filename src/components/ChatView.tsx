@@ -11,6 +11,7 @@ import { formatNarrativeText } from '../utils/textFormatter';
 import { parseMessageSegments, RollBadgeCard } from './RollBadge';
 import { parseSceneHUD, SceneHUDCard } from './SceneHUDCard';
 import { extractEditorialMeta } from '../utils/editorialNotes';
+import { stripExportedModelThoughts } from '../utils/geminiChatImport';
 import {
   calendarioValido,
   fechaLegible
@@ -222,6 +223,7 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
 
   // Memoización completa de análisis léxico, extracción de HUD, notas editoriales y formateo
   const parsedData = useMemo(() => {
+    const cleanImportedContent = stripExportedModelThoughts(m.content || '').text;
     if (!isModel) {
       return {
         rollRequests: [] as RollRequest[],
@@ -232,7 +234,7 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
         hadSceneDividerAfterMeta: false,
         preguntasDeMesa: [] as string[],
         isIncomplete: false,
-        segments: parseMessageSegments(m.content).map(seg => ({
+        segments: parseMessageSegments(cleanImportedContent).map(seg => ({
           ...seg,
           formatted: seg.type === 'text' ? seg.content : ''
         })),
@@ -241,13 +243,13 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
       };
     }
 
-    const rolls = parseRollRequests(m.content);
-    const invs = hasOracle ? leerInvitaciones(m.content) : [];
-    const contentSinPeticiones = rolls.length ? stripRollRequests(m.content) : m.content;
+    const rolls = parseRollRequests(cleanImportedContent);
+    const invs = hasOracle ? leerInvitaciones(cleanImportedContent) : [];
+    const contentSinPeticiones = rolls.length ? stripRollRequests(cleanImportedContent) : cleanImportedContent;
     const contentSinInvitaciones = limpiarInvitaciones(contentSinPeticiones);
     const { narrativeText: textWithoutHUD, sceneHUD: parsedHUD } = parseSceneHUD(contentSinInvitaciones);
     const preguntas = parsePreguntasDeMesa(textWithoutHUD);
-    const incomplete = isNarrativeIncomplete(m.content) && rolls.length === 0 && preguntas.length === 0;
+    const incomplete = isNarrativeIncomplete(cleanImportedContent) && rolls.length === 0 && preguntas.length === 0;
     const {
       oocNotes,
       pendingNotes,

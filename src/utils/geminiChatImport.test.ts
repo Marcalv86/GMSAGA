@@ -7,6 +7,7 @@ import {
   mergeTurnWithPrevious,
   splitTurnAt,
   hasStructuredChatHtml,
+  stripExportedModelThoughts,
 } from './geminiChatImport';
 import { reconstructPdfPageLines } from './pdfText';
 
@@ -301,3 +302,167 @@ test('soporta separadores --- y utilidades de edición (invertir, unir y dividir
     'Hola — *mundo* ¿cómo estás?'
   );
 });
+
+test('elimina pensamientos del modelo en citas Markdown (> Thinking steps, fecha · Neon High) sin tocar citas narrativas', () => {
+  const exportedMd = `### User
+> 12/28/2026 21:56:40
+
+Elimina los archivos duplicados del cuaderno.
+
+### Model
+> 12/28/2026 21:57:13 · Neon High
+
+> **Thinking steps**
+
+>
+
+> **Renamed session files**
+
+>
+
+> *Restored the original canonical file designations by removing the session suffix, maintaining alignment with the core naming instructions and preventing duplicate records.*
+
+[OOC] Eliminados los cuatro archivos duplicados (las plantillas iniciales sin rellenar) del cuaderno Aryendell.
+
+> «No confíes en nadie que lleve sombrero de ala ancha en Luskan.»
+
+El capitán dobla la carta con calma.`;
+
+  const res = parseExternalChat(exportedMd, { fileName: 'export_gemini.md' });
+  assert.equal(res.messages.length, 2);
+  assert.equal(res.messages[0].role, 'user');
+  assert.equal(res.messages[0].content, 'Elimina los archivos duplicados del cuaderno.');
+  assert.equal(res.messages[1].role, 'model');
+  assert.doesNotMatch(res.messages[1].content, /12\/28\/2026|Neon High|Thinking steps|Renamed session files|Restored the original/);
+  assert.match(res.messages[1].content, /\[OOC\] Eliminados los cuatro archivos duplicados/);
+  // La cita narrativa normal (la carta) debe permanecer intacta
+  assert.match(res.messages[1].content, /> «No confíes en nadie/);
+  assert.match(res.messages[1].content, /El capitán dobla la carta/);
+
+  // También limpia contenido ya guardado en capítulos previos
+  const directClean = stripExportedModelThoughts(`> 12/28/2026 21:57:13 · Neon High
+
+> **Thinking steps**
+
+>
+
+> **Renamed session files**
+
+>
+
+> *Restored the original canonical file designations...*
+
+<details><summary>Thought for 8 seconds</summary>Internal draft</details>
+<thinking>Secret scratchpad</thinking>
+
+[OOC] Eliminados los cuatro archivos duplicados.`);
+  assert.equal(directClean.text, '[OOC] Eliminados los cuatro archivos duplicados.');
+  assert.equal(directClean.hadThinkingBlock, true);
+});
+
+test('parsea archivo completo de Gemini Exporter (.md) extrayendo título y limpiando cabecera, pensamientos, componentes y pie', () => {
+  const exporterMd = `# Sesión 1
+
+**Created:** 12/27/2026 21:56:00  
+**Updated:** 12/28/2026 21:57:13  
+**Exported:** 12/30/2026 21:22:30  
+**Link:** [https://gemini.google.com/app/17a23ce2cfb47603](https://gemini.google.com/app/17a23ce2cfb47603)  
+
+## User:
+
+> 12/27/2026 21:56:00
+
+Ok, vamos a empezar. Desde la perspectiva de Jarlaxle y Bregan D'aerthe.
+
+## Gemini:
+
+> 12/27/2026 21:56:00 · Neon High
+
+> **Thinking steps**
+>
+> **Configurado el rol narrativo**
+>
+> Estableció el tono y la dinámica inicial sin revelar directrices internas.
+
+📍 Luskan, sótano junto a los muelles · ⌛ Noche
+
+El otoño en Luskan no olía a hojas secas, sino a madera podrida y salmuera.
+
+## User:
+
+> 12/28/2026 9:00:55
+
+Todo ok. Borra los archivos duplicados.
+
+## Gemini:
+
+> 12/28/2026 9:00:55 · Helium High
+
+> **Thinking steps**
+>
+> **Reviewed duplicate notebook sources**
+>
+> Identified four original pre-session template files for removal.
+
+¿Seguro que quieres eliminar estas fuentes?
+
+> **Unsupported component** · action\\_card\\_content
+
+## User:
+
+> 12/28/2026 21:57:13
+
+Confirmar
+
+## Gemini:
+
+> 12/28/2026 21:57:13 · Neon High
+
+> **Thinking steps**
+>
+> **Renamed session files**
+>
+> Restored the original canonical file designations.
+
+[OOC] Eliminados los cuatro archivos duplicados.
+
+Powered by Gemini Exporter (https://www.ai-chat-exporter.com)
+`;
+
+  const res = parseExternalChat(exporterMd, { fileName: 'Gemini-Sesión 1.md' });
+  assert.equal(res.format, 'gemini_text');
+  assert.equal(res.suggestedTitle, 'Sesión 1');
+  // Exactamente 6 turnos: la cabecera Created/Updated/Exported/Link NO debe colarse como falso turno 1
+  assert.equal(res.messages.length, 6);
+  assert.equal(res.messages[0].role, 'user');
+  assert.equal(res.messages[0].content, "Ok, vamos a empezar. Desde la perspectiva de Jarlaxle y Bregan D'aerthe.");
+  assert.equal(res.messages[1].role, 'model');
+  assert.match(res.messages[1].content, /📍 Luskan, sótano junto a los muelles/);
+  assert.doesNotMatch(res.messages[1].content, /Neon High|Thinking steps|Configurado el rol/);
+  assert.equal(res.messages[2].role, 'user');
+  assert.equal(res.messages[2].content, 'Todo ok. Borra los archivos duplicados.');
+  assert.equal(res.messages[3].role, 'model');
+  assert.equal(res.messages[3].content, '¿Seguro que quieres eliminar estas fuentes?');
+  assert.doesNotMatch(res.messages[3].content, /Helium High|Unsupported component|action_card/);
+  assert.equal(res.messages[4].role, 'user');
+  assert.equal(res.messages[4].content, 'Confirmar');
+  assert.equal(res.messages[5].role, 'model');
+  assert.equal(res.messages[5].content, '[OOC] Eliminados los cuatro archivos duplicados.');
+  assert.doesNotMatch(res.messages[5].content, /Powered by Gemini Exporter|ai-chat-exporter|Renamed session files/);
+
+  // También limpia Unsupported component y pie de Gemini Exporter en mensajes ya guardados
+  const existingCleaned = stripExportedModelThoughts(`> 12/28/2026 9:00:55 · Helium High
+
+> **Thinking steps**
+>
+> **Internal step**
+
+Texto narrativo limpio.
+
+> **Unsupported component** · action\\_card\\_content
+
+Powered by Gemini Exporter (https://www.ai-chat-exporter.com)`);
+  assert.equal(existingCleaned.text, 'Texto narrativo limpio.');
+});
+
+
